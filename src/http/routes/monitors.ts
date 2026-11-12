@@ -58,9 +58,10 @@ export function monitorRoutes(ctx: AppContext): Router {
 
   r.post("/monitors/:id/check", async (req, res) => {
     const id = parseId(req.params.id);
-    const { checkId, transition } = await executeMonitorCheck(ctx, id, "manual");
+    const { checkId, transition, maintenanceWindowId } = await executeMonitorCheck(ctx, id, "manual");
     res.status(201).json({
       check: await getCheck(ctx.db, checkId),
+      maintenanceWindowId,
       incident: transition.incident && { id: transition.incident.id, status: transition.incident.status, action: transition.action.type },
     });
   });

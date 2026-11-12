@@ -6,7 +6,7 @@ import type { AppContext } from "../context.ts";
 import { AppError } from "../lib/errors.ts";
 import { redactString } from "../lib/logger.ts";
 import { monitorRoutes } from "./routes/monitors.ts";
-import { incidentRoutes, notificationRoutes, specRoutes } from "./routes/other.ts";
+import { incidentRoutes, maintenanceRoutes, notificationRoutes, specRoutes } from "./routes/other.ts";
 
 export interface AppOptions {
   apiToken: string;
@@ -88,6 +88,7 @@ export function createApp(ctx: AppContext, options: AppOptions): express.Express
   app.use("/api", specRoutes(ctx));
   app.use("/api", incidentRoutes(ctx));
   app.use("/api", notificationRoutes(ctx));
+  app.use("/api", maintenanceRoutes(ctx));
 
   app.use("/api", (_req, res) => {
     res.status(404).json({ error: { code: "not_found", message: "Route not found" } });

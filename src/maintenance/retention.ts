@@ -32,14 +32,15 @@ export interface RetentionResult {
 /** Roll up all fully-elapsed hours from `since` (inclusive) to the start of the current hour. */
 export async function rollupHours(db: Queryable, since: Date): Promise<number> {
   const r = await db.query(
-    `INSERT INTO check_rollups (monitor_id, bucket_start, total, passed, degraded, failed,
+    `INSERT INTO check_rollups (monitor_id, bucket_start, total, passed, degraded, failed, maintenance,
                                 latency_count, latency_sum, latency_min, latency_max, latency_p50, latency_p95)
      SELECT monitor_id,
             date_trunc('hour', started_at) AS bucket,
             count(*),
-            count(*) FILTER (WHERE status = 'passed'),
-            count(*) FILTER (WHERE status = 'degraded'),
-            count(*) FILTER (WHERE status = 'failed'),
+            count(*) FILTER (WHERE status = 'passed' AND NOT in_maintenance),
+            count(*) FILTER (WHERE status = 'degraded' AND NOT in_maintenance),
+            count(*) FILTER (WHERE status = 'failed' AND NOT in_maintenance),
+            count(*) FILTER (WHERE in_maintenance),
             count(latency_ms),
             COALESCE(sum(latency_ms), 0),
             min(latency_ms),
@@ -52,6 +53,7 @@ export async function rollupHours(db: Queryable, since: Date): Promise<number> {
       GROUP BY monitor_id, bucket
      ON CONFLICT (monitor_id, bucket_start) DO UPDATE SET
        total = EXCLUDED.total, passed = EXCLUDED.passed, degraded = EXCLUDED.degraded, failed = EXCLUDED.failed,
+       maintenance = EXCLUDED.maintenance,
        latency_count = EXCLUDED.latency_count, latency_sum = EXCLUDED.latency_sum,
        latency_min = EXCLUDED.latency_min, latency_max = EXCLUDED.latency_max,
        latency_p50 = EXCLUDED.latency_p50, latency_p95 = EXCLUDED.latency_p95`,
@@ -104,6 +106,8 @@ export interface HistoryPoint {
   passed: number;
   degraded: number;
   failed: number;
+  /** Checks during maintenance windows; excluded from uptime. */
+  maintenance: number;
   uptimePercent: number | null;
   latencyAvg: number | null;
   latencyP50: number | null;
@@ -123,11 +127,12 @@ export async function monitorHistory(
   opts: { days: number; resolution: "hour" | "day" },
 ): Promise<{ points: HistoryPoint[]; uptimePercent: number | null; totalChecks: number }> {
   const r = await db.query<{
-    bucket: Date; total: number; passed: number; degraded: number; failed: number;
+    bucket: Date; total: number; passed: number; degraded: number; failed: number; maintenance: number;
     lat_count: number; lat_sum: number; lat_max: number | null; p50: number | null; p95: number | null;
   }>(
     `SELECT date_trunc($3, bucket_start) AS bucket,
             sum(total)::int AS total, sum(passed)::int AS passed, sum(degraded)::int AS degraded, sum(failed)::int AS failed,
+            sum(maintenance)::int AS maintenance,
             sum(latency_count)::int AS lat_count, sum(latency_sum)::float AS lat_sum, max(latency_max) AS lat_max,
             (sum(latency_p50 * latency_count) / NULLIF(sum(latency_count) FILTER (WHERE latency_p50 IS NOT NULL), 0))::float AS p50,
             (sum(latency_p95 * latency_count) / NULLIF(sum(latency_count) FILTER (WHERE latency_p95 IS NOT NULL), 0))::float AS p95
@@ -137,9 +142,12 @@ export async function monitorHistory(
     [monitorId, opts.days, opts.resolution],
   );
   let total = 0;
+  let counted = 0;
   let healthy = 0;
   const points = r.rows.map((row) => {
+    const judged = row.passed + row.degraded + row.failed; // excludes maintenance
     total += row.total;
+    counted += judged;
     healthy += row.passed + row.degraded;
     return {
       bucketStart: row.bucket,
@@ -147,15 +155,16 @@ export async function monitorHistory(
       passed: row.passed,
       degraded: row.degraded,
       failed: row.failed,
+      maintenance: row.maintenance,
       // "Up" = the API answered acceptably; degraded (slow but correct) counts as up.
-      uptimePercent: row.total ? round2(((row.passed + row.degraded) / row.total) * 100) : null,
+      uptimePercent: judged ? round2(((row.passed + row.degraded) / judged) * 100) : null,
       latencyAvg: row.lat_count ? Math.round(row.lat_sum / row.lat_count) : null,
       latencyP50: row.p50 === null ? null : Math.round(row.p50),
       latencyP95: row.p95 === null ? null : Math.round(row.p95),
       latencyMax: row.lat_max,
     };
   });
-  return { points, uptimePercent: total ? round2((healthy / total) * 100) : null, totalChecks: total };
+  return { points, uptimePercent: counted ? round2((healthy / counted) * 100) : null, totalChecks: total };
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;

@@ -8,6 +8,7 @@ const CHECK_COLUMNS = `
   id, monitor_id AS "monitorId", trigger, status, failure_kind AS "failureKind", error_message AS "errorMessage",
   http_status AS "httpStatus", latency_ms AS "latencyMs", ttfb_ms AS "ttfbMs", content_type AS "contentType",
   response_bytes AS "responseBytes", final_url AS "finalUrl", attempts, baseline_id AS "baselineId",
+  in_maintenance AS "inMaintenance",
   started_at AS "startedAt", finished_at AS "finishedAt"`;
 
 const DETAIL_COLUMNS = `${CHECK_COLUMNS},

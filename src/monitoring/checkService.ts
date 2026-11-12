@@ -17,6 +17,7 @@ import { applyCheckToIncidents, type TransitionResult } from "../incidents/incid
 import { conflict, notFound } from "../lib/errors.ts";
 import { decryptAuthHeaders, getMonitor, type Monitor } from "../monitors/monitorService.ts";
 import { loadValidator } from "../specs/specService.ts";
+import { activeWindow } from "../maintenance/windows.ts";
 import { runCheck, type CheckOutcome } from "./checkRunner.ts";
 import { computeBaseline } from "./latency.ts";
 
@@ -51,7 +52,8 @@ export async function latencySamples(db: Queryable, monitor: Pick<Monitor, "id" 
   // excluded so a sustained regression doesn't quietly become the new normal.
   const r = await db.query<{ latency_ms: number }>(
     `SELECT latency_ms FROM checks
-      WHERE monitor_id = $1 AND status = 'passed' AND latency_ms IS NOT NULL AND started_at >= $2
+      WHERE monitor_id = $1 AND status = 'passed' AND NOT in_maintenance
+        AND latency_ms IS NOT NULL AND started_at >= $2
       ORDER BY started_at DESC LIMIT $3`,
     [monitor.id, monitor.latencyBaselineSince, LATENCY_WINDOW],
   );
@@ -62,6 +64,8 @@ export interface CheckExecution {
   checkId: number;
   outcome: CheckOutcome;
   transition: TransitionResult;
+  /** Set when the check ran inside a maintenance window (no incident evaluation). */
+  maintenanceWindowId: number | null;
 }
 
 /**
@@ -177,12 +181,13 @@ async function persistOutcome(
     }
 
     const baseline = monitor.driftDetection ? await getCurrentBaseline(tx, monitor.id) : null;
+    const maintenance = await activeWindow(tx, monitor.id);
 
     const inserted = await tx.query<{ id: number }>(
       `INSERT INTO checks (monitor_id, trigger, status, failure_kind, error_message, http_status, latency_ms, ttfb_ms,
          content_type, response_bytes, final_url, attempts, assertion_results, contract_issues, schema_changes,
-         observed_schema, latency, baseline_id, started_at, finished_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14::jsonb,$15::jsonb,$16::jsonb,$17::jsonb,$18,$19,$20)
+         observed_schema, latency, baseline_id, started_at, finished_at, in_maintenance)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14::jsonb,$15::jsonb,$16::jsonb,$17::jsonb,$18,$19,$20,$21)
        RETURNING id`,
       [
         monitor.id, trigger, outcome.status, outcome.failureKind, outcome.errorMessage, outcome.httpStatus,
@@ -190,10 +195,20 @@ async function persistOutcome(
         outcome.attempts, JSON.stringify(outcome.assertionResults), JSON.stringify(outcome.contractIssues),
         JSON.stringify(outcome.schemaChanges), outcome.observedSchema ? JSON.stringify(outcome.observedSchema) : null,
         outcome.latency ? JSON.stringify(outcome.latency) : null, baseline?.id ?? null,
-        outcome.startedAt, outcome.finishedAt,
+        outcome.startedAt, outcome.finishedAt, maintenance !== null,
       ],
     );
     const checkId = inserted.rows[0]!.id;
+
+    // During planned maintenance the API is expected to misbehave: record the
+    // check, but don't let it touch incidents, streaks, baselines or drift.
+    if (maintenance) {
+      await tx.query(
+        "UPDATE monitors SET last_status = $2, last_checked_at = now(), lease_expires_at = NULL WHERE id = $1",
+        [monitor.id, outcome.status],
+      );
+      return { checkId, outcome, transition: { action: { type: "none" as const }, incident: null }, maintenanceWindowId: maintenance.id };
+    }
 
     // Schema baseline: learn from healthy responses until active, then record drift.
     if (monitor.driftDetection && outcome.observedSchema) {
@@ -230,6 +245,6 @@ async function persistOutcome(
         checkId,
       });
     }
-    return { checkId, outcome, transition };
+    return { checkId, outcome, transition, maintenanceWindowId: null };
   });
 }
