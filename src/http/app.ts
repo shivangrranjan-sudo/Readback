@@ -5,6 +5,8 @@ import express, { type NextFunction, type Request, type Response } from "express
 import type { AppContext } from "../context.ts";
 import { AppError } from "../lib/errors.ts";
 import { redactString } from "../lib/logger.ts";
+import { metrics } from "../lib/metrics.ts";
+import { renderMetrics } from "./metricsEndpoint.ts";
 import { monitorRoutes } from "./routes/monitors.ts";
 import { incidentRoutes, maintenanceRoutes, notificationRoutes, specRoutes } from "./routes/other.ts";
 
@@ -35,6 +37,8 @@ export function createApp(ctx: AppContext, options: AppOptions): express.Express
     res.setHeader("x-frame-options", "DENY");
     const started = Date.now();
     res.on("finish", () => {
+      metrics.httpRequests.inc({ method: req.method, status: `${Math.floor(res.statusCode / 100)}xx` });
+      metrics.httpDuration.observe((Date.now() - started) / 1000);
       ctx.logger.info("http request", {
         requestId: id,
         method: req.method,
@@ -73,8 +77,8 @@ export function createApp(ctx: AppContext, options: AppOptions): express.Express
     }
   });
 
-  // Everything under /api requires the API token.
-  app.use("/api", (req, res, next) => {
+  // Everything under /api (and /metrics) requires the API token.
+  const requireToken = (req: Request, res: Response, next: NextFunction) => {
     const header = req.get("authorization") ?? "";
     const match = /^Bearer (.+)$/.exec(header);
     if (!match || !tokenMatches(match[1]!, options.apiToken)) {
@@ -82,6 +86,12 @@ export function createApp(ctx: AppContext, options: AppOptions): express.Express
       return void res.status(401).json({ error: { code: "unauthorized", message: "Missing or invalid API token" } });
     }
     next();
+  };
+  app.use("/api", requireToken);
+
+  // Prometheus scrape endpoint (send the API token as a bearer credential).
+  app.get("/metrics", requireToken, async (_req, res) => {
+    res.type("text/plain; version=0.0.4").send(await renderMetrics(ctx));
   });
 
   app.use("/api", monitorRoutes(ctx));

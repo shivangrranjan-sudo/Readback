@@ -17,6 +17,7 @@ import { redactString } from "../lib/logger.ts";
 import { httpRequest, RequestError } from "../monitoring/httpClient.ts";
 import { decryptSecret } from "../security/secrets.ts";
 import { WEBHOOK_SECRET_PURPOSE } from "./channelService.ts";
+import { metrics } from "../lib/metrics.ts";
 
 export const MAX_ATTEMPTS = 8;
 const BASE_DELAY_S = 10;
@@ -120,6 +121,7 @@ async function deliver(ctx: AppContext, row: ClaimedRow): Promise<void> {
     }
   });
 
+  metrics.webhookDeliveries.inc({ outcome: !error ? "delivered" : attempt >= MAX_ATTEMPTS ? "gave_up" : "retry_scheduled" });
   if (error) ctx.logger.warn("webhook delivery failed", { notificationId: row.id, attempt, error });
   else ctx.logger.info("webhook delivered", { notificationId: row.id, attempt, httpStatus });
 }

@@ -18,6 +18,7 @@ import { conflict, notFound } from "../lib/errors.ts";
 import { decryptAuthHeaders, getMonitor, type Monitor } from "../monitors/monitorService.ts";
 import { loadValidator } from "../specs/specService.ts";
 import { activeWindow } from "../maintenance/windows.ts";
+import { metrics } from "../lib/metrics.ts";
 import { runCheck, type CheckOutcome } from "./checkRunner.ts";
 import { computeBaseline } from "./latency.ts";
 
@@ -86,11 +87,14 @@ export async function executeMonitorCheck(
   }
 
   let released = false;
+  const started = performance.now();
   try {
     const monitor = await getMonitor(ctx.db, monitorId);
     const outcome = await performCheck(ctx, monitor);
     const result = await persistOutcome(ctx, monitor, outcome, trigger);
     released = true;
+    metrics.checksTotal.inc({ status: outcome.status, failure_kind: outcome.failureKind ?? "none", trigger });
+    metrics.checkDuration.observe((performance.now() - started) / 1000, { trigger });
     return result;
   } finally {
     if (!released) await releaseLease(ctx.db, monitorId).catch(() => {});
