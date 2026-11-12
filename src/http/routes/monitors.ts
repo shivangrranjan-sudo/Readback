@@ -5,6 +5,7 @@ import { acceptDrift, getCurrentBaseline, getDrift, listBaselines, listDrifts, r
 import { badRequest } from "../../lib/errors.ts";
 import { dashboardSummary, getCheck, latencyOverview, listChecks } from "../../monitoring/checkQueries.ts";
 import { executeMonitorCheck } from "../../monitoring/checkService.ts";
+import { monitorHistory } from "../../maintenance/retention.ts";
 import { monitorCreateSchema, monitorPatchSchema } from "../../monitors/monitorInput.ts";
 import {
   createMonitor,
@@ -84,6 +85,17 @@ export function monitorRoutes(ctx: AppContext): Router {
 
   r.get("/monitors/:id/latency", async (req, res) => {
     res.json(await latencyOverview(ctx.db, parseId(req.params.id), optionalInt(req.query.points, "points")));
+  });
+
+  r.get("/monitors/:id/history", async (req, res) => {
+    const id = parseId(req.params.id);
+    await getMonitor(ctx.db, id);
+    const q = z.object({
+      days: z.coerce.number().int().min(1).max(3650).default(30),
+      resolution: z.enum(["hour", "day"]).default("day"),
+    }).safeParse(req.query);
+    if (!q.success) throw badRequest("Invalid history query (days 1-3650, resolution hour|day)");
+    res.json(await monitorHistory(ctx.db, id, q.data));
   });
 
   r.post("/monitors/:id/latency/reset", async (req, res) => {

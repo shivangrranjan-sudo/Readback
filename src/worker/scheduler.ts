@@ -19,6 +19,7 @@
 import type { AppContext } from "../context.ts";
 import { dispatchDueNotifications } from "../notifications/dispatcher.ts";
 import { executeMonitorCheck } from "../monitoring/checkService.ts";
+import { runRetention } from "../maintenance/retention.ts";
 
 export async function claimDueMonitors(ctx: AppContext, limit: number): Promise<number[]> {
   if (limit <= 0) return [];
@@ -46,11 +47,23 @@ export interface Worker {
   stop(): Promise<void>;
 }
 
-export function startWorker(ctx: AppContext, opts: { concurrency: number; pollMs: number; autoStart?: boolean }): Worker {
+export interface WorkerOptions {
+  concurrency: number;
+  pollMs: number;
+  /** Raw check retention; rollups are kept forever. */
+  retentionDays?: number;
+  /** How often to run rollups + retention (default: hourly). */
+  maintenanceIntervalMs?: number;
+  autoStart?: boolean;
+}
+
+export function startWorker(ctx: AppContext, opts: WorkerOptions): Worker {
   const inFlight = new Set<Promise<unknown>>();
   let timer: NodeJS.Timeout | null = null;
   let stopping = false;
   let ticking: Promise<void> | null = null;
+  let lastMaintenance = 0;
+  const maintenanceEvery = opts.maintenanceIntervalMs ?? 3_600_000;
   const log = ctx.logger.child({ component: "worker" });
 
   const runOne = (monitorId: number) => {
@@ -66,6 +79,11 @@ export function startWorker(ctx: AppContext, opts: { concurrency: number; pollMs
       const ids = await claimDueMonitors(ctx, opts.concurrency - inFlight.size);
       ids.forEach(runOne);
       await dispatchDueNotifications(ctx);
+      if (Date.now() - lastMaintenance >= maintenanceEvery) {
+        lastMaintenance = Date.now();
+        const r = await runRetention(ctx, { retentionDays: opts.retentionDays ?? 30 });
+        if (r.ran) log.debug("retention run", { ...r });
+      }
     } catch (err) {
       log.error("worker tick failed", { error: err });
     }

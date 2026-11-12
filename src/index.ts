@@ -21,7 +21,7 @@ const server = app.listen(config.port, config.host, () => {
 });
 
 const worker = config.runWorker
-  ? startWorker(ctx, { concurrency: config.workerConcurrency, pollMs: config.workerPollMs })
+  ? startWorker(ctx, { concurrency: config.workerConcurrency, pollMs: config.workerPollMs, retentionDays: config.checkRetentionDays })
   : null;
 
 onShutdown(async () => {
