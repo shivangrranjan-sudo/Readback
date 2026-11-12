@@ -94,6 +94,8 @@ export const monitorFieldsSchema = z.object({
     .nullable(),
   driftDetection: z.boolean(),
   schemaIgnorePaths: z.array(ignorePath).max(50),
+  /** Fields this monitor's client depends on (consumer-driven contract). Empty = whole response. */
+  consumedPaths: z.array(ignorePath).max(100),
   baselineSamples: z.number().int().min(1).max(100),
   intervalSeconds: z.number().int().min(10).max(86_400),
   timeoutMs: z.number().int().min(100).max(60_000),
@@ -120,6 +122,7 @@ export const MONITOR_DEFAULTS = {
   openapi: null,
   driftDetection: true,
   schemaIgnorePaths: [],
+  consumedPaths: [],
   baselineSamples: 5,
   intervalSeconds: 300,
   timeoutMs: 10_000,

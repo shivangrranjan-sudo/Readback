@@ -101,6 +101,8 @@ export interface SchemaChange {
   to?: string;
   expectedTypes?: JsonType[];
   actualTypes?: JsonType[];
+  /** Set when the change is outside the monitor's consumed paths (downgraded to non-breaking). */
+  outsideConsumerContract?: boolean;
 }
 
 export interface DiffOptions {

@@ -39,6 +39,7 @@ export interface Monitor {
   openapi: { specId: number; method: string; path: string } | null;
   driftDetection: boolean;
   schemaIgnorePaths: string[];
+  consumedPaths: string[];
   baselineSamples: number;
   intervalSeconds: number;
   timeoutMs: number;
@@ -73,6 +74,7 @@ interface MonitorRow {
   openapi_path: string | null;
   drift_detection: boolean;
   schema_ignore_paths: string[];
+  consumed_paths: string[];
   baseline_samples: number;
   interval_seconds: number;
   timeout_ms: number;
@@ -107,6 +109,7 @@ export function mapMonitor(r: MonitorRow): Monitor {
       r.openapi_spec_id !== null ? { specId: r.openapi_spec_id, method: r.openapi_method!, path: r.openapi_path! } : null,
     driftDetection: r.drift_detection,
     schemaIgnorePaths: r.schema_ignore_paths,
+    consumedPaths: r.consumed_paths,
     baselineSamples: r.baseline_samples,
     intervalSeconds: r.interval_seconds,
     timeoutMs: r.timeout_ms,
@@ -212,8 +215,8 @@ export async function createMonitor(ctx: AppContext, input: MonitorCreate): Prom
        name, url, method, headers, request_body, auth_meta, auth_encrypted, assertions,
        expected_status_codes, openapi_spec_id, openapi_method, openapi_path, drift_detection,
        schema_ignore_paths, baseline_samples, interval_seconds, timeout_ms, follow_redirects,
-       max_retries, failure_threshold, recovery_threshold, enabled)
-     VALUES ($1,$2,$3,$4::jsonb,$5,$6::jsonb,$7,$8::jsonb,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
+       max_retries, failure_threshold, recovery_threshold, enabled, consumed_paths)
+     VALUES ($1,$2,$3,$4::jsonb,$5,$6::jsonb,$7,$8::jsonb,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)
      RETURNING *`,
     [
       v.name, url, v.method, JSON.stringify(prepareHeaders(v.headers, body.isJson)), body.body,
@@ -222,7 +225,7 @@ export async function createMonitor(ctx: AppContext, input: MonitorCreate): Prom
       JSON.stringify(v.assertions), v.expectedStatusCodes,
       v.openapi?.specId ?? null, v.openapi?.method ?? null, v.openapi?.path ?? null,
       v.driftDetection, v.schemaIgnorePaths, v.baselineSamples, v.intervalSeconds, v.timeoutMs,
-      v.followRedirects, v.maxRetries, v.failureThreshold, v.recoveryThreshold, v.enabled,
+      v.followRedirects, v.maxRetries, v.failureThreshold, v.recoveryThreshold, v.enabled, v.consumedPaths,
     ],
   );
   ctx.logger.info("monitor created", { monitorId: r.rows[0]!.id });
@@ -267,6 +270,7 @@ export async function updateMonitor(ctx: AppContext, id: number, patch: MonitorP
   }
   if (patch.driftDetection !== undefined) set("drift_detection", patch.driftDetection);
   if (patch.schemaIgnorePaths !== undefined) set("schema_ignore_paths", patch.schemaIgnorePaths);
+  if (patch.consumedPaths !== undefined) set("consumed_paths", patch.consumedPaths);
   if (patch.baselineSamples !== undefined) set("baseline_samples", patch.baselineSamples);
   if (patch.intervalSeconds !== undefined) set("interval_seconds", patch.intervalSeconds);
   if (patch.timeoutMs !== undefined) set("timeout_ms", patch.timeoutMs);

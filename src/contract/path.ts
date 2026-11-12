@@ -128,6 +128,21 @@ export function resolvePath(root: unknown, segments: readonly PathSegment[]): Re
   return current;
 }
 
+/**
+ * Do two paths overlap, i.e. is one an ancestor of (or equal to) the other?
+ * Array indices are treated as wildcards, so "$.items[3].id" overlaps
+ * "items[*].id". Used for consumer-driven contracts: a change at "$.address"
+ * affects a consumer of "address.city", and a change at "$.address.city.zip"
+ * affects it too, but "$.address.postcode" does not.
+ */
+export function pathsOverlap(concretePath: string, pattern: readonly PathSegment[]): boolean {
+  const norm = (p: string) => p.replace(/\[(?:\d+|\*)\]/g, "[*]");
+  const a = norm(concretePath);
+  const b = norm(formatPath(pattern));
+  const isPrefix = (x: string, y: string) => y === x || y.startsWith(x + ".") || y.startsWith(x + "[");
+  return isPrefix(a, b) || isPrefix(b, a);
+}
+
 /** Does `concretePath` (e.g. "$.items[3].meta.ts") match an ignore pattern ("items[*].meta")? */
 export function pathMatchesPrefix(concretePath: string, pattern: readonly PathSegment[]): boolean {
   const formatted = formatPath(pattern);

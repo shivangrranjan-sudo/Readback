@@ -133,6 +133,7 @@ async function performCheck(ctx: AppContext, monitor: Monitor): Promise<CheckOut
       assertions: monitor.assertions,
       driftDetection: monitor.driftDetection,
       schemaIgnorePaths: monitor.schemaIgnorePaths,
+      consumedPaths: monitor.consumedPaths,
     },
     {
       policy: ctx.policy,

@@ -22,6 +22,7 @@ import { evaluateAssertions, type Assertion, type AssertionResult } from "../con
 import type { ContractIssue, OperationValidator } from "../contract/openapi.ts";
 import { diffSchemas, hasBreaking, inferSchema, type SchemaChange, type SchemaNode } from "../contract/schemaInference.ts";
 import type { SsrfPolicy } from "../security/ssrf.ts";
+import { parsePath, pathsOverlap, resolvePath, type PathSegment } from "../contract/path.ts";
 import { httpRequest, RequestError, type HttpRequestOptions, type HttpResponse } from "./httpClient.ts";
 import { evaluateLatency, type LatencyBaseline, type LatencyVerdict } from "./latency.ts";
 
@@ -54,6 +55,8 @@ export interface CheckTarget {
   assertions: Assertion[];
   driftDetection: boolean;
   schemaIgnorePaths: string[];
+  /** Consumer-driven contract: fields the client reads. Empty = the whole response matters. */
+  consumedPaths?: string[];
 }
 
 export interface CheckDependencies {
@@ -218,11 +221,28 @@ export async function runCheck(target: CheckTarget, deps: CheckDependencies): Pr
     outcome.schemaChanges = diffSchemas(deps.activeBaseline, outcome.observedSchema, { ignorePaths: target.schemaIgnorePaths });
   }
 
+  // ---- 7b. Consumer-driven contract: the consumed fields must exist, and
+  // problems elsewhere in the body are informational for this consumer.
+  const consumed = (target.consumedPaths ?? []).map((p) => ({ raw: p, segments: parsePath(p) }));
+  if (consumed.length > 0) {
+    applyConsumerContract(outcome, consumed.map((c) => c.segments));
+    if (body !== undefined) {
+      for (const c of consumed) {
+        const missing = resolvePath(body, c.segments).filter((m) => !m.found);
+        for (const m of missing.slice(0, 5)) {
+          outcome.contractIssues.push({ kind: "body", path: m.path, severity: "error", message: `${m.path}: field used by this consumer is missing` });
+        }
+      }
+    }
+  }
+
   const failedAssertions = outcome.assertionResults.filter((r) => !r.passed);
-  if (outcome.contractIssues.length > 0) {
-    const first = outcome.contractIssues[0]!.message;
-    const more = outcome.contractIssues.length > 1 ? ` (+${outcome.contractIssues.length - 1} more)` : "";
-    return finish("failed", "contract_violation", `OpenAPI contract violated: ${first}${more}`);
+  const blockingIssues = outcome.contractIssues.filter((i) => i.severity !== "info");
+  if (blockingIssues.length > 0) {
+    const first = blockingIssues[0]!.message;
+    const more = blockingIssues.length > 1 ? ` (+${blockingIssues.length - 1} more)` : "";
+    const label = deps.validator ? "OpenAPI contract violated" : "Consumer contract violated";
+    return finish("failed", "contract_violation", `${label}: ${first}${more}`);
   }
   if (failedAssertions.length > 0) {
     const more = failedAssertions.length > 1 ? ` (+${failedAssertions.length - 1} more)` : "";
@@ -239,4 +259,18 @@ export async function runCheck(target: CheckTarget, deps: CheckDependencies): Pr
   if (outcome.latency.anomalous) return finish("degraded", "latency_anomaly", `Latency anomaly: ${outcome.latency.reason}`);
 
   return finish("passed", null, null);
+}
+
+/**
+ * Downgrade schema changes and body contract issues that don't touch any
+ * consumed path. Status, content-type and header issues always count.
+ */
+export function applyConsumerContract(outcome: Pick<CheckOutcome, "schemaChanges" | "contractIssues">, consumed: PathSegment[][]): void {
+  const relevant = (path: string | null | undefined) => !!path && consumed.some((c) => pathsOverlap(path, c));
+  outcome.schemaChanges = outcome.schemaChanges.map((c) =>
+    relevant(c.path) || relevant(c.to) ? c : { ...c, severity: "non_breaking" as const, outsideConsumerContract: true },
+  );
+  outcome.contractIssues = outcome.contractIssues.map((i) =>
+    i.kind !== "body" || relevant(i.path) ? { ...i, severity: i.severity ?? "error" } : { ...i, severity: "info" as const },
+  );
 }

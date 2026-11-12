@@ -51,6 +51,8 @@ export interface ContractIssue {
   path: string | null;
   message: string;
   keyword?: string;
+  /** "info" issues are reported but don't fail the check (outside the consumer contract). */
+  severity?: "error" | "info";
 }
 
 export interface ResponseToValidate {
