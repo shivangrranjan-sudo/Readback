@@ -149,7 +149,7 @@ function decodePointer(ref: string): string[] {
 }
 
 /** Resolve a local $ref (following chains) for non-schema objects such as responses. */
-function deref(doc: AnyObject, node: unknown): unknown {
+export function deref(doc: AnyObject, node: unknown): unknown {
   let current = node;
   for (let i = 0; i < 20 && isPlainObject(current) && typeof current.$ref === "string"; i++) {
     let target: unknown = doc;
@@ -437,4 +437,16 @@ export function getOperationValidator(
     validatorCache.set(key, v);
   }
   return v;
+}
+
+/**
+ * A copy of the document with OpenAPI 3.0 schema quirks converted to plain
+ * JSON Schema (nullable → type arrays, etc.), so 3.0 and 3.1 documents can be
+ * compared on equal terms.
+ */
+export function normalisedDocument(parsed: Pick<ParsedSpec, "document" | "openapiVersion">): AnyObject {
+  const doc = structuredClone(parsed.document);
+  if (!parsed.openapiVersion.startsWith("3.1")) normalise30(doc);
+  dropWriteOnlyRequired(doc);
+  return doc;
 }

@@ -10,7 +10,7 @@ import {
   listDeliveries,
   setChannelEnabled,
 } from "../../notifications/channelService.ts";
-import { createSpec, deleteSpec, getSpec, listSpecs } from "../../specs/specService.ts";
+import { compareSpecs, createSpec, deleteSpec, getSpec, listSpecs, migrateMonitors } from "../../specs/specService.ts";
 import { createWindow, deleteWindow, endWindow, listWindows, windowCreateSchema } from "../../maintenance/windows.ts";
 import { optionalInt, parseBody, parseId } from "../validation.ts";
 
@@ -27,6 +27,19 @@ export function specRoutes(ctx: AppContext): Router {
     res.status(201).json({ spec: await createSpec(ctx, parseBody(createSchema, req.body)) });
   });
   r.get("/specs/:id", async (req, res) => res.json({ spec: await getSpec(ctx, parseId(req.params.id)) }));
+  // Compare with another stored version...
+  r.get("/specs/:id/compare/:otherId", async (req, res) => {
+    res.json(await compareSpecs(ctx, parseId(req.params.id), { specId: parseId(req.params.otherId, "spec id") }));
+  });
+  // ...or with a candidate document that hasn't been uploaded yet.
+  r.post("/specs/:id/compare", async (req, res) => {
+    const { document } = parseBody(z.object({ document: createSchema.shape.document }).strict(), req.body);
+    res.json(await compareSpecs(ctx, parseId(req.params.id), { document }));
+  });
+  r.post("/specs/:id/migrate-monitors", async (req, res) => {
+    const { toSpecId } = parseBody(z.object({ toSpecId: z.number().int().positive() }).strict(), req.body);
+    res.json(await migrateMonitors(ctx, parseId(req.params.id), toSpecId));
+  });
   r.delete("/specs/:id", async (req, res) => {
     await deleteSpec(ctx, parseId(req.params.id));
     res.status(204).end();

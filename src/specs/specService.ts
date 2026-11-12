@@ -1,5 +1,6 @@
 import type { AppContext } from "../context.ts";
-import { getOperationValidator, parseOpenApiDocument, SpecError, type OperationValidator } from "../contract/openapi.ts";
+import { findOperation, getOperationValidator, parseOpenApiDocument, SpecError, type OperationValidator } from "../contract/openapi.ts";
+import { diffSpecs } from "../contract/specDiff.ts";
 import type { Queryable } from "../db/database.ts";
 import { badRequest, conflict, notFound } from "../lib/errors.ts";
 
@@ -87,4 +88,89 @@ export async function loadValidator(
     target.method,
     target.path,
   );
+}
+
+// ------------------------------------------------------------ version diffs
+
+async function loadParsed(db: Queryable, id: number) {
+  const r = await db.query<{ document: Record<string, unknown>; openapi_version: string; name: string }>(
+    "SELECT document, openapi_version, name FROM openapi_specs WHERE id = $1",
+    [id],
+  );
+  if (!r.rows[0]) throw notFound(`OpenAPI spec ${id}`);
+  return { document: r.rows[0].document, openapiVersion: r.rows[0].openapi_version, name: r.rows[0].name };
+}
+
+/**
+ * Compare spec `fromId` with either another stored spec or an uploaded
+ * candidate document, and work out which monitors bound to `fromId` would be
+ * affected — before the new version is deployed.
+ */
+export async function compareSpecs(
+  ctx: AppContext,
+  fromId: number,
+  to: { specId: number } | { document: string | Record<string, unknown> },
+) {
+  const from = await loadParsed(ctx.db, fromId);
+  let target: { document: Record<string, unknown>; openapiVersion: string };
+  if ("specId" in to) {
+    target = await loadParsed(ctx.db, to.specId);
+  } else {
+    try {
+      target = parseOpenApiDocument(to.document);
+    } catch (err) {
+      if (err instanceof SpecError) throw badRequest(err.message);
+      throw err;
+    }
+  }
+  const diff = diffSpecs(from, target);
+
+  const monitors = await ctx.db.query<{ id: number; name: string; openapi_method: string; openapi_path: string }>(
+    "SELECT id, name, openapi_method, openapi_path FROM monitors WHERE openapi_spec_id = $1 ORDER BY id",
+    [fromId],
+  );
+  const affectedMonitors = monitors.rows
+    .map((m) => {
+      const op = diff.operations.find((o) => o.method === m.openapi_method.toUpperCase() && o.path === m.openapi_path);
+      const changes = op?.changes ?? [];
+      return {
+        monitorId: m.id,
+        monitorName: m.name,
+        operation: `${m.openapi_method.toUpperCase()} ${m.openapi_path}`,
+        operationRemoved: op?.status === "removed",
+        breaking: changes.filter((c) => c.severity === "breaking").length,
+        warnings: changes.filter((c) => c.severity === "warning").length,
+        changes,
+      };
+    })
+    .filter((m) => m.changes.length > 0);
+
+  return { from: { id: fromId, name: from.name }, diff, affectedMonitors };
+}
+
+/**
+ * Re-point monitors from one spec version to another. Monitors whose
+ * operation no longer exists in the target are skipped (and reported) rather
+ * than silently left validating against a contract that no longer applies.
+ */
+export async function migrateMonitors(ctx: AppContext, fromId: number, toId: number) {
+  const target = await loadParsed(ctx.db, toId);
+  return ctx.db.transaction(async (tx) => {
+    const monitors = await tx.query<{ id: number; openapi_method: string; openapi_path: string }>(
+      "SELECT id, openapi_method, openapi_path FROM monitors WHERE openapi_spec_id = $1 ORDER BY id FOR UPDATE",
+      [fromId],
+    );
+    const moved: number[] = [];
+    const skipped: { monitorId: number; reason: string }[] = [];
+    for (const m of monitors.rows) {
+      if (!findOperation(target.document, m.openapi_method, m.openapi_path)) {
+        skipped.push({ monitorId: m.id, reason: `${m.openapi_method} ${m.openapi_path} does not exist in spec ${toId}` });
+        continue;
+      }
+      await tx.query("UPDATE monitors SET openapi_spec_id = $2, updated_at = now() WHERE id = $1", [m.id, toId]);
+      moved.push(m.id);
+    }
+    ctx.logger.info("monitors migrated between spec versions", { fromId, toId, moved: moved.length, skipped: skipped.length });
+    return { moved, skipped };
+  });
 }
