@@ -1,0 +1,4 @@
+# Normalise line endings so Windows and Linux (CI, Docker) see identical files.
+* text=auto eol=lf
+*.png binary
+*.jpg binary

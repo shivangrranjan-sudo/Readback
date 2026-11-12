@@ -1,9 +1,11 @@
 const express = require("express");
-const { checkApi} = require("./monitorChecker");
+const { checkApi } = require("./monitorChecker.cjs");
+// The assertion engine is written in TypeScript (src/contract); Node loads it directly.
+const { assertionListSchema, evaluateAssertions } = require("./src/contract/assertions.ts");
 
 
 const app = express();
-const PORT =  3000;
+const PORT = Number(process.env.PORT ?? 3000);
 
 app.use(express.json());
 
@@ -45,6 +47,22 @@ app.post("/api/monitors/:id/check", async (req, res) => {
 
     const result = await checkApi(monitor.url);
 
+    // Evaluate the monitor's assertions against the parsed JSON body.
+    if (result.healthy && monitor.assertions.length > 0) {
+        const assertionResults = evaluateAssertions(assertionListSchema.parse(monitor.assertions), {
+            status: result.statusCode,
+            headers: {},
+            body: result.data,
+            latencyMs: result.latencyMs,
+        });
+        result.assertionResults = assertionResults;
+        result.contractValid = assertionResults.every(a => a.passed);
+        result.healthy = result.contractValid;
+        if (!result.contractValid) {
+            result.error = assertionResults.filter(a => !a.passed).map(a => a.message).join("; ");
+        }
+    }
+
     return res.status(200).json({
         monitorId: monitor.id,
         monitorName: monitor.name,
@@ -58,13 +76,13 @@ app.post("/api/monitors", (req, res) => {
     const { name, url, assertions = []} = req.body ?? {}; // fetch the name and url from the request body, if it is undefined, assign an empty object
 
     if(typeof name !== "string" || name.trim() === ""){ 
-        res.status(400).json({
+        return res.status(400).json({
             error: "A non-empty string 'name' is required"
         });
     }
 
     if(typeof url !== "string" || url.trim() === ""){
-        res.status(400).json({
+        return res.status(400).json({
             error: "A url is required"
         });
     }

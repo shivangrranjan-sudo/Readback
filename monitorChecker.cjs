@@ -12,7 +12,7 @@ async function checkApi(url, timeoutMs = 5000){
     const checkedAt = new Date().toISOString();
 
     const timeoutId = setTimeout(() => {
-        timedOut = true,
+        timedOut = true;
         controller.abort();
     }, timeoutMs);
 

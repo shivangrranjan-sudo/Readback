@@ -1,16 +1,32 @@
 {
   "name": "contractpulse",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
-  "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+  "description": "API contract monitoring and schema-regression detection",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
   },
-  "keywords": [],
+  "scripts": {
+    "start": "node server.cjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test --test-reporter=spec \"test/**/*.test.ts\""
+  },
+  "keywords": [
+    "api",
+    "monitoring",
+    "openapi",
+    "contract-testing",
+    "schema-drift"
+  ],
   "author": "",
   "license": "ISC",
-  "type": "commonjs",
   "dependencies": {
-    "express": "^5.3.0"
+    "express": "5.3.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "typescript": "5.9.3"
   }
 }
