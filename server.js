@@ -55,7 +55,7 @@ app.post("/api/monitors/:id/check", async (req, res) => {
 
 
 app.post("/api/monitors", (req, res) => {
-    const { name, url} = req.body ?? {}; // fetch the name and url from the request body, if it is undefined, assign an empty object
+    const { name, url, assertions = []} = req.body ?? {}; // fetch the name and url from the request body, if it is undefined, assign an empty object
 
     if(typeof name !== "string" || name.trim() === ""){ 
         res.status(400).json({
@@ -85,10 +85,79 @@ app.post("/api/monitors", (req, res) => {
         });
     }
 
+
+    const allowedOperators = ["exists", "type", "equals"];
+    const allowedTypes = ["string", "number", "boolean", "object"];
+
+    if (!Array.isArray(assertions) || assertions.length > 20) { //if assertions is not an array or if it has more than 20 rules, return a 400 error with a message indicating that assertions must be an array with at most 20 rules
+        return res.status(400).json({
+            error: "Assertions must be an array with at most 20 rules"
+        });
+    }
+
+    const normalizedAssertions = [];
+
+    for (const assertion of assertions) { // grabs each assertion from the assertions array and checks if it is a valid object with a valid property path, operator, and expected value. If any of these checks fail, it returns a 400 error with an appropriate message. If all checks pass, it normalizes the assertion and adds it to the normalizedAssertions array.
+        if (
+            assertion === null ||
+            typeof assertion !== "object" ||
+            Array.isArray(assertion)
+        ) {
+            return res.status(400).json({
+                error: "Each assertion must be an object"
+            });
+        }
+
+        const { path, operator, expected } = assertion; //extracts the path, operator, and expected value from the assertion object and store them in separate variables. This allows the code to easily access these values for validation and normalization.
+
+        const validPath =
+            typeof path === "string" &&
+            path.split(".").every(part =>
+                /^[A-Za-z][A-Za-z0-9_-]*$/.test(part) &&  //.test(part) checks if each part of the path matches the regular expression /^[A-Za-z][A-Za-z0-9_-]*$/, which means that it must start with a letter and can contain letters, numbers, underscores, or hyphens. This ensures that the property path is valid and does not contain any invalid characters.
+                !["constructor", "prototype", "__proto__"].includes(part)
+            );
+
+        if (!validPath) {
+            return res.status(400).json({
+                error: "Each assertion must have a valid property path"
+            });
+        }
+
+        if (!allowedOperators.includes(operator)) {
+            return res.status(400).json({
+                error: "Unsupported assertion operator"
+            });
+        }
+
+        if (operator === "type" && !allowedTypes.includes(expected)) {
+            return res.status(400).json({
+                error: "Unsupported expected data type"
+            });
+        }
+
+        if (
+            operator === "equals" &&
+            expected !== null &&
+            !["string", "number", "boolean"].includes(typeof expected)
+        ) {
+            return res.status(400).json({
+                error: "Equality assertions support scalar values and null"
+            });
+        }
+
+        if (operator === "exists") {
+            normalizedAssertions.push({ path, operator });
+        } else {
+            normalizedAssertions.push({ path, operator, expected });
+        }
+    }
+
+
     const monitor = {
         id : nextMonitorId++,
         name : name.trim(),
         url : parsedUrl.toString(),
+        assertions: normalizedAssertions,
         enabled : true,
         CreatedAt : new Date().toISOString() 
     }
