@@ -1,0 +1,200 @@
+/** Minimal typed client for the ContractPulse REST API. */
+
+const TOKEN_KEY = "contractpulse.apiToken";
+
+export function getToken(): string | null {
+  try {
+    return localStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setToken(token: string | null): void {
+  try {
+    if (token) localStorage.setItem(TOKEN_KEY, token);
+    else localStorage.removeItem(TOKEN_KEY);
+  } catch {
+    /* storage unavailable: token lives for this page only */
+  }
+}
+
+export class ApiError extends Error {
+  status: number;
+  details: unknown;
+  constructor(status: number, message: string, details?: unknown) {
+    super(message);
+    this.status = status;
+    this.details = details;
+  }
+}
+
+const listeners = new Set<() => void>();
+/** Notified when the server rejects our token. */
+export const onUnauthorized = (fn: () => void) => {
+  listeners.add(fn);
+  return () => {
+    listeners.delete(fn);
+  };
+};
+
+export async function api<T = any>(method: string, path: string, body?: unknown, token = getToken()): Promise<T> {
+  const res = await fetch(path, {
+    method,
+    headers: {
+      authorization: `Bearer ${token ?? ""}`,
+      ...(body !== undefined ? { "content-type": "application/json" } : {}),
+    },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  if (res.status === 401) {
+    listeners.forEach((fn) => fn());
+    throw new ApiError(401, "Unauthorized");
+  }
+  if (res.status === 204) return null as T;
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    const err = data?.error;
+    const details = Array.isArray(err?.details)
+      ? err.details.map((d: { path: string; message: string }) => (d.path ? `${d.path}: ${d.message}` : d.message)).join("\n")
+      : "";
+    throw new ApiError(res.status, [err?.message ?? `HTTP ${res.status}`, details].filter(Boolean).join("\n"), err?.details);
+  }
+  return data as T;
+}
+
+// ---- shared types (subset of what the API returns)
+
+export type CheckStatus = "passed" | "degraded" | "failed";
+
+export interface DashboardMonitor {
+  id: number;
+  name: string;
+  url: string;
+  method: string;
+  enabled: boolean;
+  lastStatus: CheckStatus | null;
+  lastCheckedAt: string | null;
+  intervalSeconds: number;
+  hasSpec: boolean;
+  lastLatencyMs: number | null;
+  openIncident: { id: number; category: string; title: string; openedAt: string } | null;
+  openDrifts: number;
+  baselineStatus: "learning" | "active" | null;
+  recentStatuses: CheckStatus[];
+}
+
+export interface Monitor {
+  id: number;
+  name: string;
+  url: string;
+  method: string;
+  headers: Record<string, string>;
+  requestBody: string | null;
+  auth: { type: string; headerName?: string; configured: true } | null;
+  assertions: unknown[];
+  expectedStatusCodes: number[] | null;
+  openapi: { specId: number; method: string; path: string } | null;
+  driftDetection: boolean;
+  schemaIgnorePaths: string[];
+  baselineSamples: number;
+  intervalSeconds: number;
+  timeoutMs: number;
+  followRedirects: boolean;
+  maxRetries: number;
+  failureThreshold: number;
+  recoveryThreshold: number;
+  enabled: boolean;
+  lastStatus: CheckStatus | null;
+  lastCheckedAt: string | null;
+  nextRunAt: string;
+}
+
+export interface CheckSummary {
+  id: number;
+  trigger: string;
+  status: CheckStatus;
+  failureKind: string | null;
+  errorMessage: string | null;
+  httpStatus: number | null;
+  latencyMs: number | null;
+  startedAt: string;
+  attempts: number;
+  contractIssueCount?: number;
+  failedAssertionCount?: number;
+  schemaChangeCount?: number;
+}
+
+export interface SchemaChange {
+  kind: string;
+  severity: "breaking" | "non_breaking";
+  path: string;
+  message: string;
+  from?: string;
+  to?: string;
+}
+
+export interface CheckDetail extends CheckSummary {
+  contentType: string | null;
+  responseBytes: number | null;
+  ttfbMs: number | null;
+  finalUrl: string | null;
+  assertionResults: { index: number; description: string; passed: boolean; expected: unknown; actual: unknown; message: string | null }[];
+  contractIssues: { kind: string; path: string | null; message: string }[];
+  schemaChanges: SchemaChange[];
+  observedSchema: SchemaNode | null;
+  latency: { anomalous: boolean; reason: string; thresholdMs: number | null } | null;
+}
+
+export interface SchemaNode {
+  types: string[];
+  properties?: Record<string, SchemaNode>;
+  required?: string[];
+  items?: SchemaNode;
+}
+
+export interface Drift {
+  id: number;
+  baselineId: number;
+  severity: "breaking" | "non_breaking";
+  changes: SchemaChange[];
+  status: "open" | "accepted" | "superseded";
+  occurrences: number;
+  firstCheckId: number | null;
+  lastCheckId: number | null;
+  firstSeenAt: string;
+  lastSeenAt: string;
+}
+
+export interface Baseline {
+  id: number;
+  version: number;
+  status: "learning" | "active" | "superseded";
+  schema: SchemaNode | null;
+  sampleCount: number;
+  origin: string;
+  createdAt: string;
+  activatedAt: string | null;
+}
+
+export interface Incident {
+  id: number;
+  monitorId: number;
+  monitorName: string;
+  status: "open" | "resolved";
+  category: string;
+  title: string;
+  failureCount: number;
+  openedAt: string;
+  resolvedAt: string | null;
+}
+
+export interface Spec {
+  id: number;
+  name: string;
+  title: string | null;
+  specVersion: string | null;
+  openapiVersion: string;
+  createdAt: string;
+  operations?: { method: string; path: string; operationId: string | null; summary: string | null }[];
+}

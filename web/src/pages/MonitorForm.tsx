@@ -1,0 +1,239 @@
+import { useEffect, useState } from "react";
+import { api, type Monitor, type Spec } from "../api.ts";
+import { ErrorBox, navigate, useData } from "../lib.tsx";
+
+const EXAMPLE_ASSERTIONS = `[
+  { "path": "id", "operator": "type", "expected": "number" },
+  { "path": "email", "operator": "exists" },
+  { "target": "header", "name": "content-type", "operator": "contains", "expected": "json" }
+]`;
+
+type AuthType = "none" | "bearer" | "header" | "basic" | "keep";
+
+export function MonitorForm({ id }: { id?: number }) {
+  const editing = id !== undefined;
+  const [specs] = useData(() => api<{ specs: Spec[] }>("GET", "/api/specs"), []);
+  const [existing] = useData(() => (editing ? api<{ monitor: Monitor }>("GET", `/api/monitors/${id}`) : Promise.resolve(null)), [id]);
+
+  const [f, setF] = useState({
+    name: "",
+    url: "",
+    method: "GET",
+    intervalSeconds: 300,
+    timeoutMs: 10000,
+    maxRetries: 1,
+    failureThreshold: 1,
+    recoveryThreshold: 1,
+    followRedirects: false,
+    driftDetection: true,
+    baselineSamples: 5,
+    schemaIgnorePaths: "",
+    expectedStatusCodes: "",
+    headers: "{}",
+    body: "",
+    assertions: "[]",
+    specId: "",
+    operation: "",
+  });
+  const [auth, setAuth] = useState<{ type: AuthType; token: string; headerName: string; value: string; username: string; password: string }>({
+    type: editing ? "keep" : "none", token: "", headerName: "X-Api-Key", value: "", username: "", password: "",
+  });
+  const [error, setError] = useState<unknown>(null);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    const m = existing?.monitor;
+    if (!m) return;
+    setF({
+      name: m.name,
+      url: m.url,
+      method: m.method,
+      intervalSeconds: m.intervalSeconds,
+      timeoutMs: m.timeoutMs,
+      maxRetries: m.maxRetries,
+      failureThreshold: m.failureThreshold,
+      recoveryThreshold: m.recoveryThreshold,
+      followRedirects: m.followRedirects,
+      driftDetection: m.driftDetection,
+      baselineSamples: m.baselineSamples,
+      schemaIgnorePaths: m.schemaIgnorePaths.join(", "),
+      expectedStatusCodes: m.expectedStatusCodes?.join(", ") ?? "",
+      headers: JSON.stringify(m.headers, null, 2),
+      body: m.requestBody ?? "",
+      assertions: JSON.stringify(m.assertions, null, 2),
+      specId: m.openapi ? String(m.openapi.specId) : "",
+      operation: m.openapi ? `${m.openapi.method} ${m.openapi.path}` : "",
+    });
+  }, [existing]);
+
+  const [specDetail] = useData(
+    () => (f.specId ? api<{ spec: Spec }>("GET", `/api/specs/${f.specId}`) : Promise.resolve(null)),
+    [f.specId],
+  );
+
+  const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((prev) => ({ ...prev, [k]: v }));
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    let assertions: unknown, headers: unknown;
+    try {
+      assertions = JSON.parse(f.assertions || "[]");
+      headers = JSON.parse(f.headers || "{}");
+    } catch (err) {
+      setError(new Error(`Invalid JSON in assertions or headers: ${(err as Error).message}`));
+      return;
+    }
+    const [opMethod, ...opPath] = f.operation.split(" ");
+    const body: Record<string, unknown> = {
+      name: f.name,
+      url: f.url,
+      method: f.method,
+      intervalSeconds: Number(f.intervalSeconds),
+      timeoutMs: Number(f.timeoutMs),
+      maxRetries: Number(f.maxRetries),
+      failureThreshold: Number(f.failureThreshold),
+      recoveryThreshold: Number(f.recoveryThreshold),
+      followRedirects: f.followRedirects,
+      driftDetection: f.driftDetection,
+      baselineSamples: Number(f.baselineSamples),
+      schemaIgnorePaths: f.schemaIgnorePaths.split(",").map((s) => s.trim()).filter(Boolean),
+      expectedStatusCodes: f.expectedStatusCodes.trim() ? f.expectedStatusCodes.split(",").map((s) => Number(s.trim())) : null,
+      headers,
+      body: f.body.trim() ? f.body : null,
+      assertions,
+      openapi: f.specId && f.operation ? { specId: Number(f.specId), method: opMethod, path: opPath.join(" ") } : null,
+    };
+    if (auth.type === "none") body.auth = null;
+    else if (auth.type === "bearer") body.auth = { type: "bearer", token: auth.token };
+    else if (auth.type === "header") body.auth = { type: "header", headerName: auth.headerName, value: auth.value };
+    else if (auth.type === "basic") body.auth = { type: "basic", username: auth.username, password: auth.password };
+
+    setSaving(true);
+    try {
+      const r = editing
+        ? await api<{ monitor: Monitor }>("PATCH", `/api/monitors/${id}`, body)
+        : await api<{ monitor: Monitor }>("POST", "/api/monitors", body);
+      navigate(`/monitors/${r.monitor.id}`);
+    } catch (err) {
+      setError(err);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const remove = async () => {
+    if (!editing) return;
+    try {
+      await api("DELETE", `/api/monitors/${id}`);
+      navigate("/");
+    } catch (err) {
+      setError(err);
+    }
+  };
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  return (
+    <form onSubmit={submit} className="stack">
+      <div className="page-head">
+        <h1>{editing ? "Edit monitor" : "New monitor"}</h1>
+        <div className="spacer" />
+        {editing && (confirmDelete
+          ? <span className="row"><span className="small">Delete monitor and all its history?</span><button type="button" className="danger" onClick={remove}>Yes, delete</button><button type="button" onClick={() => setConfirmDelete(false)}>Cancel</button></span>
+          : <button type="button" className="danger" onClick={() => setConfirmDelete(true)}>Delete</button>)}
+        <button type="button" onClick={() => history.back()}>Cancel</button>
+        <button className="primary" disabled={saving}>{saving ? "Saving…" : "Save"}</button>
+      </div>
+      <ErrorBox error={error} />
+
+      <div className="card">
+        <h2>Request</h2>
+        <div className="form-grid">
+          <label className="field">Name<input required value={f.name} onChange={(e) => set("name", e.target.value)} /></label>
+          <label className="field" style={{ gridColumn: "span 2" }}>URL<input required placeholder="https://api.example.com/users/1" value={f.url} onChange={(e) => set("url", e.target.value)} /></label>
+          <label className="field">Method
+            <select value={f.method} onChange={(e) => set("method", e.target.value)}>
+              {["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].map((m) => <option key={m}>{m}</option>)}
+            </select>
+          </label>
+          <label className="field">Interval (seconds)<input type="number" min={10} value={f.intervalSeconds} onChange={(e) => set("intervalSeconds", Number(e.target.value))} /></label>
+          <label className="field">Timeout (ms)<input type="number" min={100} max={60000} value={f.timeoutMs} onChange={(e) => set("timeoutMs", Number(e.target.value))} /></label>
+          <label className="field">Retries on transient errors<input type="number" min={0} max={5} value={f.maxRetries} onChange={(e) => set("maxRetries", Number(e.target.value))} /></label>
+          <label className="field">Expected status codes<input placeholder="blank = any 2xx" value={f.expectedStatusCodes} onChange={(e) => set("expectedStatusCodes", e.target.value)} /></label>
+        </div>
+        <div className="form-grid" style={{ marginTop: 12 }}>
+          <label className="field">Headers (JSON, non-secret)<textarea value={f.headers} onChange={(e) => set("headers", e.target.value)} style={{ minHeight: 80 }} /></label>
+          <label className="field">Request body<textarea value={f.body} onChange={(e) => set("body", e.target.value)} style={{ minHeight: 80 }} placeholder="optional" /></label>
+        </div>
+        <label className="check" style={{ marginTop: 10 }}><input type="checkbox" checked={f.followRedirects} onChange={(e) => set("followRedirects", e.target.checked)} /> Follow redirects (each hop is re-validated)</label>
+      </div>
+
+      <div className="card">
+        <h2>Authentication</h2>
+        <p className="hint">Credentials are encrypted at rest (AES-256-GCM) and are never returned by the API.</p>
+        <div className="form-grid">
+          <label className="field">Type
+            <select value={auth.type} onChange={(e) => setAuth({ ...auth, type: e.target.value as AuthType })}>
+              {editing && <option value="keep">Keep current ({existing?.monitor.auth?.type ?? "none"})</option>}
+              <option value="none">None</option>
+              <option value="bearer">Bearer token</option>
+              <option value="header">API key header</option>
+              <option value="basic">Basic auth</option>
+            </select>
+          </label>
+          {auth.type === "bearer" && <label className="field">Token<input type="password" autoComplete="off" value={auth.token} onChange={(e) => setAuth({ ...auth, token: e.target.value })} /></label>}
+          {auth.type === "header" && <>
+            <label className="field">Header name<input value={auth.headerName} onChange={(e) => setAuth({ ...auth, headerName: e.target.value })} /></label>
+            <label className="field">Value<input type="password" autoComplete="off" value={auth.value} onChange={(e) => setAuth({ ...auth, value: e.target.value })} /></label>
+          </>}
+          {auth.type === "basic" && <>
+            <label className="field">Username<input autoComplete="off" value={auth.username} onChange={(e) => setAuth({ ...auth, username: e.target.value })} /></label>
+            <label className="field">Password<input type="password" autoComplete="off" value={auth.password} onChange={(e) => setAuth({ ...auth, password: e.target.value })} /></label>
+          </>}
+        </div>
+      </div>
+
+      <div className="card">
+        <h2>Contract</h2>
+        <div className="form-grid">
+          <label className="field">OpenAPI spec
+            <select value={f.specId} onChange={(e) => { set("specId", e.target.value); set("operation", ""); }}>
+              <option value="">None</option>
+              {specs?.specs.map((s) => <option key={s.id} value={s.id}>{s.name} ({s.title ?? "untitled"} {s.specVersion ?? ""})</option>)}
+            </select>
+          </label>
+          {f.specId && (
+            <label className="field">Operation
+              <select required value={f.operation} onChange={(e) => set("operation", e.target.value)}>
+                <option value="">Select…</option>
+                {specDetail?.spec.operations?.map((o) => (
+                  <option key={`${o.method} ${o.path}`} value={`${o.method} ${o.path}`}>{o.method} {o.path}{o.summary ? ` (${o.summary})` : ""}</option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
+        <label className="field" style={{ marginTop: 12 }}>
+          Assertions (JSON)
+          <textarea value={f.assertions} onChange={(e) => set("assertions", e.target.value)} />
+        </label>
+        <div className="hint">
+          Paths: <code>a.b</code>, <code>items[0].id</code>, <code>items[*].id</code>. Body operators: exists, notExists, type, equals, notEquals,
+          oneOf, gt/gte/lt/lte, minLength/maxLength. Also <code>{`{"target":"status"|"header"|"latency", …}`}</code>.{" "}
+          <button type="button" className="link small" onClick={() => set("assertions", EXAMPLE_ASSERTIONS)}>Insert example</button>
+        </div>
+      </div>
+
+      <div className="card">
+        <h2>Schema drift & incidents</h2>
+        <div className="form-grid">
+          <label className="check"><input type="checkbox" checked={f.driftDetection} onChange={(e) => set("driftDetection", e.target.checked)} /> Detect schema drift (inferred baseline)</label>
+          <label className="field">Learn baseline from N healthy responses<input type="number" min={1} max={100} value={f.baselineSamples} onChange={(e) => set("baselineSamples", Number(e.target.value))} /></label>
+          <label className="field">Ignore paths (comma-separated)<input placeholder="meta, items[*].updatedAt" value={f.schemaIgnorePaths} onChange={(e) => set("schemaIgnorePaths", e.target.value)} /></label>
+          <label className="field">Open incident after N failures<input type="number" min={1} max={20} value={f.failureThreshold} onChange={(e) => set("failureThreshold", Number(e.target.value))} /></label>
+          <label className="field">Resolve after N successes<input type="number" min={1} max={20} value={f.recoveryThreshold} onChange={(e) => set("recoveryThreshold", Number(e.target.value))} /></label>
+        </div>
+      </div>
+    </form>
+  );
+}
