@@ -2,15 +2,18 @@
   "name": "contractpulse",
   "version": "1.0.0",
   "description": "API contract monitoring and schema-regression detection",
-  "private": true,
-  "type": "module",
-  "engines": {
-    "node": ">=22.18"
-  },
   "scripts": {
-    "start": "node server.cjs",
+    "dev": "node --env-file-if-exists=.env --watch src/index.ts",
+    "start": "node --env-file-if-exists=.env dist/src/index.js",
+    "worker": "node --env-file-if-exists=.env src/worker.ts",
+    "migrate": "node --env-file-if-exists=.env src/db/migrateCli.ts",
+    "demo-api": "node demo-api/server.ts",
+    "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
-    "test": "node --test --test-reporter=spec \"test/**/*.test.ts\""
+    "test": "node --test --test-reporter=spec \"test/**/*.test.ts\"",
+    "demo": "node --env-file-if-exists=.env scripts/demo.ts",
+    "check-secrets": "node scripts/check-secrets.ts --all",
+    "prepare": "git config core.hooksPath .githooks || true"
   },
   "keywords": [
     "api",
@@ -21,15 +24,25 @@
   ],
   "author": "",
   "license": "ISC",
+  "type": "module",
   "dependencies": {
     "ajv": "8.20.0",
     "ajv-formats": "3.0.1",
     "express": "5.3.0",
+    "ipaddr.js": "2.5.0",
+    "pg": "8.23.1",
     "yaml": "2.9.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.5.12",
+    "@types/express": "5.0.6",
     "@types/node": "24.10.1",
+    "@types/pg": "8.23.1",
     "typescript": "5.9.3"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=22.18"
   }
 }
