@@ -1,0 +1,104 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Typecheck, test, build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - name: Build dashboard
+        run: |
+          if [ -f web/package.json ]; then
+            cd web && npm ci && npm run build
+          fi
+
+  integration-postgres:
+    # The default test suite runs on PGlite; this job also runs it against a
+    # real PostgreSQL server to catch any driver/semantic differences.
+    name: Migrations + smoke test on PostgreSQL
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: contractpulse
+          POSTGRES_PASSWORD: contractpulse
+          POSTGRES_DB: contractpulse
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U contractpulse"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      DATABASE_URL: postgres://contractpulse:contractpulse@localhost:5432/contractpulse
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run migrate
+      - run: npm run migrate # idempotent second run
+      - name: Concurrency tests (multi-connection PostgreSQL)
+        run: node --test test/postgres.test.ts
+        env:
+          TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
+      - name: Reset database for the demo
+        run: >-
+          psql "$DATABASE_URL" -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;" && npm run migrate
+      - name: End-to-end demo against PostgreSQL
+        env:
+          API_TOKEN: ci-token-0123456789abcdef
+          SSRF_ALLOWED_HOSTS: 127.0.0.1:4000
+          WORKER_POLL_MS: "200"
+        run: |
+          export CREDENTIALS_ENCRYPTION_KEYS="ci:$(node -e "console.log(require('crypto').randomBytes(32).toString('base64'))")"
+          node demo-api/server.ts &
+          node src/index.ts &
+          for i in $(seq 1 30); do curl -sf localhost:3000/ready && break; sleep 1; done
+          node scripts/demo.ts
+
+  security:
+    name: Security checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Repository secret scan (built-in)
+        run: npm run check-secrets
+      - name: Gitleaks (full history)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Dependency audit (production deps)
+        run: npm audit --omit=dev --audit-level=high
+
+  docker:
+    name: Docker image builds
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t contractpulse:ci .

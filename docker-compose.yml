@@ -1,0 +1,71 @@
+# Local / demo stack: PostgreSQL, API, worker and the controllable demo API.
+#
+#   cp .env.example .env    # then set API_TOKEN and CREDENTIALS_ENCRYPTION_KEYS
+#   docker compose up --build
+#
+# Dashboard + API: http://localhost:3000   Demo API: http://localhost:4000
+
+x-app-env: &app-env
+  NODE_ENV: production
+  HOST: 0.0.0.0
+  DATABASE_URL: postgres://contractpulse:${POSTGRES_PASSWORD:-contractpulse}@postgres:5432/contractpulse
+  API_TOKEN: ${API_TOKEN:?set API_TOKEN in .env}
+  CREDENTIALS_ENCRYPTION_KEYS: ${CREDENTIALS_ENCRYPTION_KEYS:?set CREDENTIALS_ENCRYPTION_KEYS in .env}
+  # The demo API lives on the private compose network, so it must be explicitly
+  # allow-listed. Remove this in any real deployment.
+  SSRF_ALLOWED_HOSTS: demo-api:4000
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: contractpulse
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-contractpulse}
+      POSTGRES_DB: contractpulse
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U contractpulse -d contractpulse"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    # Not published to the host: only the app containers can reach it.
+
+  api:
+    build: .
+    environment:
+      <<: *app-env
+      RUN_WORKER: "false"
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  worker:
+    build: .
+    command: ["node", "dist/src/worker.js"]
+    environment:
+      <<: *app-env
+      RUN_WORKER: "true"
+    healthcheck:
+      disable: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  demo-api:
+    build: .
+    command: ["node", "dist/demo-api/server.js"]
+    environment:
+      DEMO_HOST: 0.0.0.0
+      DEMO_PORT: "4000"
+    ports:
+      - "127.0.0.1:4000:4000"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4000/__control/scenario >/dev/null || exit 1"]
+      interval: 10s
+
+volumes:
+  pgdata:
