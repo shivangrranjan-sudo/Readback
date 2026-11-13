@@ -1,0 +1,123 @@
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import { existsSync } from "node:fs";
+import path from "node:path";
+import express, { type NextFunction, type Request, type Response } from "express";
+import type { AppContext } from "../context.ts";
+import { AppError } from "../lib/errors.ts";
+import { redactString } from "../lib/logger.ts";
+import { monitorRoutes } from "./routes/monitors.ts";
+import { incidentRoutes, notificationRoutes, specRoutes } from "./routes/other.ts";
+
+export interface AppOptions {
+  apiToken: string;
+  corsOrigin?: string;
+  /** Directory with the built dashboard (web/dist). Served at / when present. */
+  staticDir?: string;
+}
+
+/** Constant-time comparison of bearer tokens (hash first so lengths always match). */
+function tokenMatches(provided: string, expected: string): boolean {
+  const a = createHash("sha256").update(provided).digest();
+  const b = createHash("sha256").update(expected).digest();
+  return timingSafeEqual(a, b);
+}
+
+export function createApp(ctx: AppContext, options: AppOptions): express.Express {
+  const app = express();
+  app.disable("x-powered-by");
+  app.set("trust proxy", false);
+
+  app.use((req, res, next) => {
+    const id = randomUUID();
+    res.setHeader("x-request-id", id);
+    res.setHeader("x-content-type-options", "nosniff");
+    res.setHeader("referrer-policy", "no-referrer");
+    res.setHeader("x-frame-options", "DENY");
+    const started = Date.now();
+    res.on("finish", () => {
+      ctx.logger.info("http request", {
+        requestId: id,
+        method: req.method,
+        // Paths only — query strings may contain secrets.
+        path: redactString(req.path),
+        status: res.statusCode,
+        durationMs: Date.now() - started,
+      });
+    });
+    next();
+  });
+
+  if (options.corsOrigin) {
+    app.use("/api", (req, res, next) => {
+      res.setHeader("access-control-allow-origin", options.corsOrigin!);
+      res.setHeader("vary", "origin");
+      res.setHeader("access-control-allow-headers", "authorization, content-type");
+      res.setHeader("access-control-allow-methods", "GET, POST, PATCH, DELETE, OPTIONS");
+      if (req.method === "OPTIONS") return void res.status(204).end();
+      next();
+    });
+  }
+
+  app.use(express.json({ limit: "2mb" }));
+
+  app.get("/health", (_req, res) => {
+    res.json({ status: "ok", service: "ContractPulse" });
+  });
+
+  app.get("/ready", async (_req, res) => {
+    try {
+      await ctx.db.query("SELECT 1");
+      res.json({ status: "ready" });
+    } catch {
+      res.status(503).json({ status: "unavailable" });
+    }
+  });
+
+  // Everything under /api requires the API token.
+  app.use("/api", (req, res, next) => {
+    const header = req.get("authorization") ?? "";
+    const match = /^Bearer (.+)$/.exec(header);
+    if (!match || !tokenMatches(match[1]!, options.apiToken)) {
+      res.setHeader("www-authenticate", 'Bearer realm="contractpulse"');
+      return void res.status(401).json({ error: { code: "unauthorized", message: "Missing or invalid API token" } });
+    }
+    next();
+  });
+
+  app.use("/api", monitorRoutes(ctx));
+  app.use("/api", specRoutes(ctx));
+  app.use("/api", incidentRoutes(ctx));
+  app.use("/api", notificationRoutes(ctx));
+
+  app.use("/api", (_req, res) => {
+    res.status(404).json({ error: { code: "not_found", message: "Route not found" } });
+  });
+
+  if (options.staticDir && existsSync(options.staticDir)) {
+    app.use(express.static(options.staticDir, { index: "index.html" }));
+    // SPA fallback
+    app.get(/^\/(?!api\/).*/, (_req, res) => res.sendFile(path.join(options.staticDir!, "index.html")));
+  }
+
+  app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
+    if (err instanceof AppError) {
+      return void res.status(err.status).json({ error: { code: err.code, message: err.message, details: err.details } });
+    }
+    const e = err as { type?: string; status?: number; code?: string };
+    // Constraint violations that slipped past service-level checks (e.g. a
+    // concurrent request) are conflicts, not server errors.
+    if (e?.code === "23503" || e?.code === "23505") {
+      return void res.status(409).json({ error: { code: "conflict", message: "The request conflicts with existing data" } });
+    }
+    if (e?.type === "entity.parse.failed") {
+      return void res.status(400).json({ error: { code: "invalid_json", message: "Request body is not valid JSON" } });
+    }
+    if (e?.type === "entity.too.large") {
+      return void res.status(413).json({ error: { code: "payload_too_large", message: "Request body too large" } });
+    }
+    ctx.logger.error("unhandled error", { error: err, path: req.path });
+    res.status(500).json({ error: { code: "internal_error", message: "Internal server error" } });
+  });
+
+  return app;
+}
