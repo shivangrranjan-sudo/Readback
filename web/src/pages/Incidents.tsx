@@ -2,7 +2,8 @@ import { useState } from "react";
 import { api, type CheckDetail, type CheckSummary, type Incident } from "../api.ts";
 import { CheckView } from "../components/CheckView.tsx";
 import { AnalysisPanel } from "../components/AnalysisPanel.tsx";
-import { duration, ErrorBox, fmtTime, humanize, StatusBadge, useData } from "../lib.tsx";
+import { duration, ErrorBox, fmtTime, humanize, Skeleton, StatusBadge, useData } from "../lib.tsx";
+import { EmptyState, PageHeader, QuietArt } from "../ui.tsx";
 import { IncidentTable } from "./MonitorDetail.tsx";
 
 export function IncidentList() {
@@ -10,21 +11,27 @@ export function IncidentList() {
   const [data, error] = useData(() => api<{ incidents: Incident[] }>("GET", `/api/incidents${filter ? `?status=${filter}` : ""}`), [filter], 5000);
   return (
     <div>
-      <div className="page-head">
-        <h1>Incidents</h1>
-        <div className="spacer" />
-        <select value={filter} onChange={(e) => setFilter(e.target.value as typeof filter)} style={{ width: "auto" }}>
-          <option value="">All</option>
-          <option value="open">Open</option>
-          <option value="resolved">Resolved</option>
-        </select>
-      </div>
+      <PageHeader
+        title="Incidents"
+        description="One incident per ongoing problem, opened after the failure threshold and resolved after the recovery threshold."
+        actions={
+          <div className="segmented" role="radiogroup" aria-label="Show incidents">
+            {([["", "All"], ["open", "Open"], ["resolved", "Resolved"]] as const).map(([value, label]) => (
+              <button key={value} role="radio" aria-checked={filter === value} onClick={() => setFilter(value)}>{label}</button>
+            ))}
+          </div>
+        }
+      />
       <ErrorBox error={error} />
-      {data && data.incidents.length === 0 ? (
-        <div className="card empty-state">No incidents. 🎉</div>
-      ) : (
-        data && <IncidentTable incidents={data.incidents} showMonitor />
+      {!data && !error && <div className="card stack" style={{ gap: 12 }}>{[0, 1, 2, 3].map((i) => <Skeleton key={i} height={22} />)}</div>}
+      {data && data.incidents.length === 0 && (
+        <EmptyState art={<QuietArt />} title={filter === "open" ? "Nothing is broken right now" : filter === "resolved" ? "No resolved incidents yet" : "No incidents yet"}>
+          {filter === "open"
+            ? "Every monitor is passing or recovering. Incidents open here when checks keep failing."
+            : "When a monitor's checks fail past its threshold, an incident opens here and your notification channels hear about it once."}
+        </EmptyState>
       )}
+      {data && data.incidents.length > 0 && <IncidentTable incidents={data.incidents} showMonitor />}
     </div>
   );
 }
@@ -43,18 +50,18 @@ export function IncidentDetail({ id }: { id: number }) {
   const [check] = useData(() => (shown ? api<{ check: CheckDetail }>("GET", `/api/checks/${shown}`) : Promise.resolve(null)), [shown]);
 
   if (error) return <ErrorBox error={error} />;
-  if (!data) return <div className="muted">Loading…</div>;
+  if (!data) return <div className="stack"><Skeleton height={14} width="20%" /><Skeleton height={28} width="45%" /><div className="card stack">{[0, 1, 2].map((k) => <Skeleton key={k} height={18} />)}</div></div>;
   const { incident: i } = data;
 
   return (
     <div>
-      <div className="page-head">
-        <div>
-          <div className="row"><h1>Incident #{i.id}</h1><StatusBadge status={i.status} /></div>
-          <div className="sub">{i.title} · <a href={`#/monitors/${i.monitorId}`}>{i.monitorName}</a></div>
-        </div>
-      </div>
-      <div className="grid cols-2" style={{ alignItems: "start" }}>
+      <PageHeader
+        crumbs={[["Incidents", "#/incidents"]]}
+        title={i.title}
+        status={<StatusBadge status={i.status} label={i.status === "open" ? "Open" : "Resolved"} />}
+        description={<>Incident #{i.id} on <a href={`#/monitors/${i.monitorId}`}>{i.monitorName}</a>, {i.status === "open" ? `ongoing for ${duration(i.openedAt, null)}` : `lasted ${duration(i.openedAt, i.resolvedAt)}`}</>}
+      />
+      <div className="split">
         <div className="stack">
           <div className="card">
             <dl className="kv">
@@ -91,22 +98,23 @@ export function IncidentDetail({ id }: { id: number }) {
             ))}
           </div>
           <div className="card table-wrap" style={{ padding: 0 }}>
-            <table>
-              <thead><tr><th>Evidence</th><th>Result</th><th>HTTP</th><th>When</th></tr></thead>
+            <table className="dense">
+              <thead><tr><th>Evidence</th><th>Result</th><th>Reason</th><th className="right">HTTP</th><th className="right">When</th></tr></thead>
               <tbody>
                 {data.evidence.map((c) => (
-                  <tr key={c.id} className={`clickable ${c.id === shown ? "selected" : ""}`} onClick={() => setCheckId(c.id)}>
-                    <td>#{c.id}</td>
-                    <td><StatusBadge status={c.status} />{c.failureKind && <div className="small muted">{humanize(c.failureKind)}</div>}</td>
-                    <td>{c.httpStatus ?? "—"}</td>
-                    <td className="small">{fmtTime(c.startedAt)}</td>
+                  <tr key={c.id} className={`clickable ${c.id === shown ? "selected" : ""}`} onClick={() => setCheckId(c.id)} tabIndex={0} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), setCheckId(c.id))}>
+                    <td className="muted">#{c.id}</td>
+                    <td><span className="result"><span className={`dot ${c.status}`} aria-hidden="true" />{c.status === "degraded" ? "Slow" : c.status === "passed" ? "Passed" : "Failed"}</span></td>
+                    <td className="muted">{humanize(c.failureKind)}</td>
+                    <td className="right">{c.httpStatus ?? "—"}</td>
+                    <td className="right muted" title={fmtTime(c.startedAt)}>{new Date(c.startedAt).toLocaleTimeString()}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         </div>
-        <div className="card">{check?.check ? <CheckView check={check.check} /> : <span className="muted">Select a check</span>}</div>
+        <div className="card split-side">{check?.check ? <CheckView check={check.check} /> : <span className="muted">Select a check from the timeline or evidence to see it here.</span>}</div>
       </div>
     </div>
   );

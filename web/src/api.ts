@@ -1,6 +1,6 @@
-/** Minimal typed client for the ContractPulse REST API. */
+/** Minimal typed client for the Readback REST API. */
 
-const TOKEN_KEY = "contractpulse.apiToken";
+const TOKEN_KEY = "readback.apiToken";
 
 export function getToken(): string | null {
   try {
@@ -22,10 +22,13 @@ export function setToken(token: string | null): void {
 export class ApiError extends Error {
   status: number;
   details: unknown;
-  constructor(status: number, message: string, details?: unknown) {
+  /** The parsed response body, when the server sent one. */
+  body: unknown;
+  constructor(status: number, message: string, details?: unknown, body?: unknown) {
     super(message);
     this.status = status;
     this.details = details;
+    this.body = body;
   }
 }
 
@@ -38,7 +41,24 @@ export const onUnauthorized = (fn: () => void) => {
   };
 };
 
-export async function api<T = any>(method: string, path: string, body?: unknown, token = getToken()): Promise<T> {
+/**
+ * Identical GETs that are already in flight share one request. When a live
+ * update arrives, the sidebar, the page and the activity feed may all reload
+ * the same endpoint at the same moment; this keeps that to one round trip.
+ */
+const inflight = new Map<string, Promise<unknown>>();
+
+export function api<T = any>(method: string, path: string, body?: unknown, token = getToken()): Promise<T> {
+  if (method !== "GET" || body !== undefined) return request<T>(method, path, body, token);
+  const key = `${token ?? ""}|${path}`;
+  const existing = inflight.get(key);
+  if (existing) return existing as Promise<T>;
+  const p = request<T>(method, path, body, token).finally(() => inflight.delete(key));
+  inflight.set(key, p);
+  return p;
+}
+
+async function request<T>(method: string, path: string, body: unknown, token: string | null): Promise<T> {
   const res = await fetch(path, {
     method,
     headers: {
@@ -58,7 +78,7 @@ export async function api<T = any>(method: string, path: string, body?: unknown,
     const details = Array.isArray(err?.details)
       ? err.details.map((d: { path: string; message: string }) => (d.path ? `${d.path}: ${d.message}` : d.message)).join("\n")
       : "";
-    throw new ApiError(res.status, [err?.message ?? `HTTP ${res.status}`, details].filter(Boolean).join("\n"), err?.details);
+    throw new ApiError(res.status, [err?.message ?? `HTTP ${res.status}`, details].filter(Boolean).join("\n"), err?.details, data);
   }
   return data as T;
 }
@@ -83,6 +103,33 @@ export interface DashboardMonitor {
   baselineStatus: "learning" | "active" | null;
   inMaintenance: boolean;
   recentStatuses: CheckStatus[];
+  /** Latency of the same checks as recentStatuses (null = no response). */
+  recentLatencies: (number | null)[];
+  nextRunAt: string;
+  /** Judged checks in the last 24 hours (maintenance excluded). */
+  checks24h: number;
+  uptime24h: number | null;
+}
+
+export type ActivityType =
+  | "incident.opened"
+  | "incident.resolved"
+  | "incident.category_changed"
+  | "drift.detected"
+  | "alert.delivered"
+  | "alert.failed"
+  | "maintenance.started"
+  | "monitor.created";
+
+export interface ActivityItem {
+  type: ActivityType;
+  at: string;
+  monitorId: number | null;
+  monitorName: string | null;
+  incidentId: number | null;
+  driftId: number | null;
+  title: string | null;
+  detail: string | null;
 }
 
 export interface Monitor {
@@ -213,6 +260,13 @@ export async function apiText(path: string): Promise<string> {
   }
   if (!res.ok) throw new ApiError(res.status, `HTTP ${res.status}`);
   return res.text();
+}
+
+export interface ImportResult {
+  dryRun: boolean;
+  created: string[];
+  updated: string[];
+  errors: { monitor: string; problems: string[] }[];
 }
 
 export interface Extraction {

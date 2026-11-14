@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { api, type DashboardMonitor, type MaintenanceWindow } from "../api.ts";
 import { ErrorBox, fmtTime, useData } from "../lib.tsx";
+import { toast } from "../toast.tsx";
+import { PageHeader } from "../ui.tsx";
 
 type State = "active" | "upcoming" | "past";
 
@@ -33,6 +35,7 @@ export function Maintenance() {
         reason: reason || undefined,
       });
       setReason("");
+      toast("Maintenance scheduled");
       reload();
     } catch (x) {
       setErr(x);
@@ -41,21 +44,19 @@ export function Maintenance() {
 
   return (
     <div className="stack">
-      <div className="page-head">
-        <div>
-          <h1>Maintenance windows</h1>
-          <div className="sub">Checks keep running and are recorded, but don’t open incidents, send alerts, feed baselines or count against uptime.</div>
-        </div>
-      </div>
+      <PageHeader
+        title="Maintenance"
+        description="During planned work, checks keep running and are recorded, but they don’t open incidents, send alerts, feed baselines or count against uptime."
+      />
       <div className="grid cols-2" style={{ alignItems: "start" }}>
         <div className="card stack">
-          <div className="tabs" style={{ marginBottom: 0 }}>
+          <div className="segmented" role="radiogroup" aria-label="Show windows" style={{ alignSelf: "flex-start" }}>
             {(["active", "upcoming", "past"] as State[]).map((s) => (
-              <button key={s} className={state === s ? "active" : ""} onClick={() => setState(s)}>{s[0]!.toUpperCase() + s.slice(1)}</button>
+              <button key={s} role="radio" aria-checked={state === s} onClick={() => setState(s)}>{s[0]!.toUpperCase() + s.slice(1)}</button>
             ))}
           </div>
           <ErrorBox error={error} />
-          {data?.windows.length === 0 && <div className="muted">No {state} windows.</div>}
+          {data?.windows.length === 0 && <div className="muted" style={{ padding: "8px 0" }}>{state === "active" ? "Nothing is in maintenance right now." : state === "upcoming" ? "No maintenance is scheduled." : "No past maintenance."}</div>}
           {data?.windows.map((w) => (
             <div key={w.id} className="row" style={{ borderTop: "1px solid var(--border)", paddingTop: 8 }}>
               <div style={{ flex: 1, minWidth: 0 }}>
@@ -63,7 +64,7 @@ export function Maintenance() {
                 <div className="small muted">{fmtTime(w.startsAt)} → {fmtTime(w.endsAt)}{w.reason ? ` · ${w.reason}` : ""}</div>
               </div>
               {state !== "past" && <button onClick={() => api("POST", `/api/maintenance-windows/${w.id}/end`).then(reload, setErr)}>{state === "active" ? "End now" : "Cancel"}</button>}
-              <button className="danger" onClick={() => api("DELETE", `/api/maintenance-windows/${w.id}`).then(reload, setErr)}>Delete</button>
+              <button className="danger" onClick={() => confirm("Delete this maintenance window? Its record is removed; checks that ran during it stay excluded from incidents.") && api("DELETE", `/api/maintenance-windows/${w.id}`).then(reload, setErr)}>Delete</button>
             </div>
           ))}
         </div>
@@ -81,7 +82,7 @@ export function Maintenance() {
             <label className="field">Ends<input type="datetime-local" value={endsAt} onChange={(e) => setEndsAt(e.target.value)} /></label>
           </div>
           <label className="field">Reason<input placeholder="Database migration" value={reason} onChange={(e) => setReason(e.target.value)} /></label>
-          <div><button className="primary">Schedule</button></div>
+          <div><button className="primary">Schedule maintenance</button></div>
           <p className="hint" style={{ margin: 0 }}>Maximum 31 days. An incident that’s already open stays open and resolves on the first healthy check after the window.</p>
         </form>
       </div>

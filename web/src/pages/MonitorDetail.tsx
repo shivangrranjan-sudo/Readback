@@ -13,7 +13,27 @@ import {
 import { LatencyTrendChart, OutcomeChart } from "../components/HistoryCharts.tsx";
 import { ChangeList, CheckView, SchemaTree } from "../components/CheckView.tsx";
 import { LatencyChart, type LatencyPoint } from "../components/LatencyChart.tsx";
-import { duration, ErrorBox, fmtTime, humanize, navigate, StatusBadge, timeAgo, useData } from "../lib.tsx";
+import { Pause, Pencil, Play, RefreshCw, Wrench } from "lucide-react";
+import { duration, ErrorBox, fmtTime, humanize, navigate, Skeleton, StatusBadge, timeAgo, timeUntil, useData, useNow } from "../lib.tsx";
+import { Facts, PageHeader, QuietArt } from "../ui.tsx";
+import { toast } from "../toast.tsx";
+
+const every = (sec: number) => (sec >= 3600 ? `${Math.round(sec / 3600)} h` : sec >= 60 ? `${Math.round(sec / 60)} min` : `${sec} s`);
+
+/** Summary figures for the header, from the checks already loaded for the table. */
+function checkStats(checks: CheckSummary[]) {
+  if (checks.length === 0) return null;
+  const lat = checks.map((c) => c.latencyMs).filter((v): v is number => v !== null).toSorted((a, b) => a - b);
+  const q = (p: number) => (lat.length ? lat[Math.min(lat.length - 1, Math.floor(p * lat.length))]! : null);
+  const passed = checks.filter((c) => c.status !== "failed").length;
+  return {
+    count: checks.length,
+    passRate: Math.round((passed / checks.length) * 1000) / 10,
+    p50: q(0.5),
+    p95: q(0.95),
+    lastHttp: checks[0]?.httpStatus ?? null,
+  };
+}
 
 type Tab = "checks" | "latency" | "history" | "schema" | "incidents" | "config";
 
@@ -22,6 +42,8 @@ export function MonitorDetail({ id }: { id: number }) {
   const [selected, setSelected] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<unknown>(null);
+  const [maintenanceOpen, setMaintenanceOpen] = useState(false);
+  const now = useNow(1000);
   const [m, error, reloadMonitor] = useData(
     () => api<{ monitor: Monitor; baseline: { version: number; status: string; sampleCount: number } | null }>("GET", `/api/monitors/${id}`),
     [id],
@@ -40,6 +62,7 @@ export function MonitorDetail({ id }: { id: number }) {
     try {
       const r = await api<{ check: CheckDetail }>("POST", `/api/monitors/${id}/check`);
       setSelected(r.check.id);
+      toast(`Check finished: ${r.check.status}`, r.check.status === "failed" ? "error" : "success");
       setTab("checks");
       reloadChecks();
       reloadMonitor();
@@ -52,37 +75,75 @@ export function MonitorDetail({ id }: { id: number }) {
 
   const toggleEnabled = async () => {
     if (!m) return;
-    await api("PATCH", `/api/monitors/${id}`, { enabled: !m.monitor.enabled }).catch(setActionError);
+    await api("PATCH", `/api/monitors/${id}`, { enabled: !m.monitor.enabled }).then(
+      () => toast(m.monitor.enabled ? "Monitor paused" : "Monitor resumed: checking now", "info"),
+      setActionError,
+    );
     reloadMonitor();
   };
 
   if (error) return <ErrorBox error={error} />;
-  if (!m) return <div className="muted">Loading…</div>;
+  if (!m) {
+    return (
+      <div className="stack">
+        <Skeleton height={28} width="35%" />
+        <Skeleton height={14} width="55%" />
+        <Skeleton height={36} width="70%" />
+        <div className="card stack"><Skeleton height={18} /><Skeleton height={18} /><Skeleton height={18} /><Skeleton height={18} /></div>
+      </div>
+    );
+  }
   const mon = m.monitor;
+  const stats = checkStats(checks?.checks ?? []);
 
   return (
     <div>
-      <div className="page-head">
-        <div style={{ minWidth: 0 }}>
-          <div className="row">
-            <h1>{mon.name}</h1>
-            {mon.enabled ? <StatusBadge status={mon.lastStatus} /> : <StatusBadge status="disabled" label="Paused" />}
-          </div>
-          <div className="sub"><span className="pill">{mon.method}</span> {mon.url}</div>
-          <div className="small muted">
-            Last checked {timeAgo(mon.lastCheckedAt)}
-            {mon.enabled && <> · next scheduled {fmtTime(mon.nextRunAt)}</>}
-          </div>
-        </div>
-        <div className="spacer" />
-        <div className="row">
-          <button onClick={toggleEnabled}>{mon.enabled ? "Pause" : "Resume"}</button>
-          <button onClick={() => navigate(`/monitors/${id}/edit`)}>Edit</button>
-          <button className="primary" onClick={runCheck} disabled={busy}>{busy ? "Checking…" : "Check now"}</button>
-        </div>
-      </div>
+      <PageHeader
+        crumbs={[["Monitors", "#/"]]}
+        title={mon.name}
+        status={mon.enabled ? <StatusBadge status={mon.lastStatus} /> : <StatusBadge status="disabled" label="Paused" />}
+        description={
+          <>
+            <div className="endpoint"><span className="method">{mon.method}</span><span className="path">{mon.url}</span></div>
+            <div className="small muted" style={{ marginTop: 4 }}>
+              {mon.lastCheckedAt ? `Checked ${timeAgo(mon.lastCheckedAt)}` : "Not checked yet"}
+              {mon.enabled ? `, next check ${timeUntil(mon.nextRunAt, now)}` : ", paused"}, every {every(mon.intervalSeconds)}
+            </div>
+          </>
+        }
+        actions={
+          <>
+            {!maintenanceOpen && (windows?.windows.length ?? 0) === 0 && (
+              <button className="ghost" onClick={() => setMaintenanceOpen(true)} title="Pause alerting while you work on this API"><Wrench aria-hidden="true" /> Maintenance</button>
+            )}
+            <button onClick={toggleEnabled}>{mon.enabled ? <><Pause aria-hidden="true" /> Pause</> : <><Play aria-hidden="true" /> Resume</>}</button>
+            <a className="btn" href={`#/monitors/${id}/edit`}><Pencil aria-hidden="true" /> Edit</a>
+            <button className="primary" onClick={runCheck} disabled={busy}><RefreshCw aria-hidden="true" className={busy ? "spin" : undefined} /> {busy ? "Checking…" : "Check now"}</button>
+          </>
+        }
+      />
       <ErrorBox error={actionError} />
-      <MaintenanceBanner monitorId={id} active={windows?.windows ?? []} onChange={() => { reloadWindows(); reloadMonitor(); }} onError={setActionError} />
+      <MaintenanceBanner
+        monitorId={id}
+        active={windows?.windows ?? []}
+        open={maintenanceOpen}
+        onClose={() => setMaintenanceOpen(false)}
+        onChange={() => { setMaintenanceOpen(false); reloadWindows(); reloadMonitor(); }}
+        onError={setActionError}
+      />
+      {stats && (
+        <div style={{ margin: "4px 0 22px" }}>
+          <Facts
+            items={[
+              { label: `Passed, last ${stats.count} checks`, value: `${stats.passRate}%`, tone: stats.passRate < 95 ? "critical" : undefined },
+              { label: "Median response", value: stats.p50 ?? "—", unit: stats.p50 === null ? undefined : "ms" },
+              { label: "95th percentile", value: stats.p95 ?? "—", unit: stats.p95 === null ? undefined : "ms" },
+              { label: "Last HTTP status", value: stats.lastHttp ?? "—" },
+              { label: "Baseline", value: m.baseline ? `v${m.baseline.version}` : "—", unit: m.baseline ? m.baseline.status : undefined },
+            ]}
+          />
+        </div>
+      )}
 
       <div className="tabs" role="tablist">
         {(["checks", "latency", "history", "schema", "incidents", "config"] as Tab[]).map((t) => (
@@ -105,31 +166,40 @@ export function MonitorDetail({ id }: { id: number }) {
 function ChecksTab({ checks, selected, onSelect }: { checks: CheckSummary[] | null; selected: number | null; onSelect: (id: number) => void }) {
   const current = selected ?? checks?.[0]?.id ?? null;
   const [detail] = useData(() => (current ? api<{ check: CheckDetail }>("GET", `/api/checks/${current}`) : Promise.resolve(null)), [current]);
-  if (!checks) return <div className="muted">Loading…</div>;
-  if (checks.length === 0) return <div className="card empty-state">No checks yet. Press “Check now”.</div>;
+  if (!checks) return <div className="card stack" style={{ gap: 10 }}><Skeleton height={18} /><Skeleton height={18} /><Skeleton height={18} width="80%" /></div>;
+  if (checks.length === 0) return <div className="card empty-hero"><QuietArt /><h2>No checks yet</h2><p>The scheduler runs the first one within a few seconds, or press Check now to run it immediately.</p></div>;
   return (
-    <div className="grid cols-2" style={{ alignItems: "start" }}>
+    <div className="split">
       <div className="card table-wrap" style={{ padding: 0 }}>
-        <table>
-          <thead><tr><th>#</th><th>Result</th><th>HTTP</th><th>Latency</th><th>When</th></tr></thead>
+        <table className="dense">
+          <thead><tr><th>Result</th><th>Reason</th><th className="right">HTTP</th><th className="right">Latency</th><th className="right">When</th></tr></thead>
           <tbody>
             {checks.map((c) => (
-              <tr key={c.id} className={`clickable ${c.id === current ? "selected" : ""}`} onClick={() => onSelect(c.id)}>
-                <td className="muted">{c.id}</td>
-                <td>
-                  <StatusBadge status={c.status} />
-                  {c.failureKind && <div className="small muted">{humanize(c.failureKind)}</div>}
-                  {c.inMaintenance && <div><span className="pill">maintenance</span></div>}
+              <tr
+                key={c.id}
+                className={`clickable ${c.id === current ? "selected" : ""}`}
+                onClick={() => onSelect(c.id)}
+                onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), onSelect(c.id))}
+                tabIndex={0}
+                aria-selected={c.id === current}
+              >
+                <td><span className="result"><span className={`dot ${c.status}`} aria-hidden="true" />{c.status === "degraded" ? "Slow" : c.status === "passed" ? "Passed" : "Failed"}</span></td>
+                <td className="muted">
+                  {c.failureKind ? humanize(c.failureKind) : ""}
+                  {c.inMaintenance && <span className="pill pill-accent" style={{ marginLeft: 6 }}>maintenance</span>}
                 </td>
-                <td>{c.httpStatus ?? "—"}</td>
-                <td>{c.latencyMs !== null ? `${c.latencyMs} ms` : "—"}</td>
-                <td className="small" title={fmtTime(c.startedAt)}>{timeAgo(c.startedAt)}<div className="muted">{c.trigger}</div></td>
+                <td className="right">{c.httpStatus ?? "—"}</td>
+                <td className="right">{c.latencyMs !== null ? `${c.latencyMs} ms` : "—"}</td>
+                <td className="right muted" title={`${fmtTime(c.startedAt)} (check #${c.id}, ${c.trigger})`}>
+                  {c.trigger === "manual" && <span className="pill" style={{ marginRight: 6 }}>manual</span>}
+                  {timeAgo(c.startedAt)}
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      <div className="card">{detail?.check ? <CheckView check={detail.check} /> : <span className="muted">Loading…</span>}</div>
+      <div className="card split-side">{detail?.check ? <CheckView check={detail.check} /> : <div className="stack" style={{ gap: 10 }}><Skeleton height={20} width="40%" /><Skeleton height={14} /><Skeleton height={14} /><Skeleton height={14} width="70%" /></div>}</div>
     </div>
   );
 }
@@ -145,7 +215,7 @@ function LatencyTab({ id, onSelect }: { id: number; onSelect: (checkId: number) 
     10000,
   );
   if (error) return <ErrorBox error={error} />;
-  if (!data) return <div className="muted">Loading…</div>;
+  if (!data) return <div className="card stack" style={{ gap: 10 }}><Skeleton height={18} /><Skeleton height={18} /><Skeleton height={18} width="80%" /></div>;
   const b = data.baseline;
   const ready = b && b.sampleCount >= data.minSamples;
   return (
@@ -181,7 +251,7 @@ function SchemaTab({ id, driftEnabled }: { id: number; driftEnabled: boolean }) 
     reloadD();
   };
   if (!driftEnabled) return <div className="card empty-state">Schema drift detection is disabled for this monitor.</div>;
-  if (!baselines || !drifts) return <div className="muted">Loading…</div>;
+  if (!baselines || !drifts) return <div className="card stack" style={{ gap: 10 }}><Skeleton height={18} /><Skeleton height={18} /><Skeleton height={18} width="80%" /></div>;
   const current = baselines.baselines.find((b) => b.status !== "superseded");
   const open = drifts.drifts.filter((d) => d.status === "open");
 
@@ -250,8 +320,8 @@ function SchemaTab({ id, driftEnabled }: { id: number; driftEnabled: boolean }) 
 
 function IncidentsTab({ id }: { id: number }) {
   const [data] = useData(() => api<{ incidents: Incident[] }>("GET", `/api/incidents?monitorId=${id}`), [id], 10000);
-  if (!data) return <div className="muted">Loading…</div>;
-  if (data.incidents.length === 0) return <div className="card empty-state">No incidents for this monitor.</div>;
+  if (!data) return <div className="card stack" style={{ gap: 10 }}><Skeleton height={18} /><Skeleton height={18} /><Skeleton height={18} width="80%" /></div>;
+  if (data.incidents.length === 0) return <div className="card empty-hero"><QuietArt /><h2>No incidents</h2><p>When checks fail past the threshold set for this monitor, an incident opens here and alerts go out.</p></div>;
   return <IncidentTable incidents={data.incidents} showMonitor={false} />;
 }
 
@@ -328,37 +398,32 @@ function ConfigTab({ monitor: m }: { monitor: Monitor }) {
   );
 }
 
-function MaintenanceBanner({ monitorId, active, onChange, onError }: {
+function MaintenanceBanner({ monitorId, active, open, onClose, onChange, onError }: {
   monitorId: number;
   active: MaintenanceWindow[];
+  open: boolean;
+  onClose: () => void;
   onChange: () => void;
   onError: (e: unknown) => void;
 }) {
-  const [open, setOpen] = useState(false);
   const [minutes, setMinutes] = useState(60);
   const [reason, setReason] = useState("");
 
   if (active.length > 0) {
     const w = active[0]!;
     return (
-      <div className="banner">
-        <span className="status disabled">🛠 In maintenance</span>
+      <div className="banner" role="status">
+        <span className="status disabled"><Wrench aria-hidden="true" /> In maintenance</span>
         <span className="small">
-          {w.monitorId === null ? "All monitors" : "This monitor"} until <strong>{fmtTime(w.endsAt)}</strong>
-          {w.reason ? <> · {w.reason}</> : null}. Checks are recorded but won’t open incidents or send alerts.
+          {w.monitorId === null ? "All monitors are" : "This monitor is"} in maintenance until <strong>{fmtTime(w.endsAt)}</strong>
+          {w.reason ? <> ({w.reason})</> : null}. Checks are recorded but won’t open incidents or send alerts.
         </span>
         <div className="spacer" />
-        <button onClick={() => api("POST", `/api/maintenance-windows/${w.id}/end`).then(onChange, onError)}>End now</button>
+        <button onClick={() => api("POST", `/api/maintenance-windows/${w.id}/end`).then(onChange, onError)}>End maintenance</button>
       </div>
     );
   }
-  if (!open) {
-    return (
-      <div style={{ marginBottom: 10 }}>
-        <button className="link small" onClick={() => setOpen(true)}>🛠 Start a maintenance window…</button>
-      </div>
-    );
-  }
+  if (!open) return null;
   const start = async () => {
     try {
       await api("POST", "/api/maintenance-windows", {
@@ -366,8 +431,8 @@ function MaintenanceBanner({ monitorId, active, onChange, onError }: {
         endsAt: new Date(Date.now() + minutes * 60_000).toISOString(),
         reason: reason || undefined,
       });
-      setOpen(false);
       setReason("");
+      toast("Maintenance started", "info");
       onChange();
     } catch (e) {
       onError(e);
@@ -375,13 +440,14 @@ function MaintenanceBanner({ monitorId, active, onChange, onError }: {
   };
   return (
     <div className="banner">
-      <strong className="small">Maintenance for</strong>
+      <Wrench aria-hidden="true" style={{ width: 16, height: 16 }} />
+      <strong className="small">Start maintenance for</strong>
       <select value={minutes} onChange={(e) => setMinutes(Number(e.target.value))} style={{ width: "auto" }}>
         {[15, 30, 60, 120, 240, 480].map((m) => <option key={m} value={m}>{m < 60 ? `${m} min` : `${m / 60} h`}</option>)}
       </select>
       <input placeholder="Reason (optional)" value={reason} onChange={(e) => setReason(e.target.value)} style={{ maxWidth: 280 }} />
-      <button className="primary" onClick={start}>Start</button>
-      <button onClick={() => setOpen(false)}>Cancel</button>
+      <button className="primary" onClick={start}>Start maintenance</button>
+      <button className="ghost" onClick={onClose}>Cancel</button>
     </div>
   );
 }

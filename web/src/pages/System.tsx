@@ -1,5 +1,6 @@
 import { apiText } from "../api.ts";
 import { ErrorBox, useData } from "../lib.tsx";
+import { PageHeader } from "../ui.tsx";
 
 /** Parse Prometheus text format into name{labels} -> value samples. */
 function parseMetrics(text: string): { name: string; labels: Record<string, string>; value: number }[] {
@@ -28,31 +29,29 @@ export function System() {
   const get = (name: string, labels: Record<string, string> = {}) =>
     samples.filter((s) => s.name === name && Object.entries(labels).every(([k, v]) => s.labels[k] === v)).reduce((a, s) => a + s.value, 0);
 
-  const lag = get("contractpulse_scheduler_lag_seconds");
-  const checks = samples.filter((s) => s.name === "contractpulse_checks_total");
+  const lag = get("readback_scheduler_lag_seconds");
+  const checks = samples.filter((s) => s.name === "readback_checks_total");
   const byStatus = (st: string) => checks.filter((s) => s.labels.status === st).reduce((a, s) => a + s.value, 0);
   const byKind = new Map<string, number>();
   for (const s of checks) if (s.labels.failure_kind && s.labels.failure_kind !== "none") byKind.set(s.labels.failure_kind, (byKind.get(s.labels.failure_kind) ?? 0) + s.value);
-  const durCount = get("contractpulse_check_duration_seconds_count");
-  const durSum = get("contractpulse_check_duration_seconds_sum");
+  const durCount = get("readback_check_duration_seconds_count");
+  const durSum = get("readback_check_duration_seconds_sum");
 
   const tiles: { label: string; value: string; note?: string }[] = [
-    { label: "Enabled monitors", value: String(get("contractpulse_monitors", { state: "enabled" })), note: `${get("contractpulse_monitors", { state: "disabled" })} paused` },
-    { label: "Open incidents", value: String(get("contractpulse_open_incidents")) },
+    { label: "Enabled monitors", value: String(get("readback_monitors", { state: "enabled" })), note: `${get("readback_monitors", { state: "disabled" })} paused` },
+    { label: "Open incidents", value: String(get("readback_open_incidents")) },
     { label: "Scheduler lag", value: fmtSeconds(lag), note: lag > 30 ? "▲ workers are falling behind" : "✓ on schedule" },
-    { label: "Pending alerts", value: String(get("contractpulse_notifications", { status: "pending" })), note: `${get("contractpulse_notifications", { status: "failed" })} gave up` },
-    { label: "Oldest pending alert", value: fmtSeconds(get("contractpulse_oldest_pending_notification_seconds")) },
+    { label: "Pending alerts", value: String(get("readback_notifications", { status: "pending" })), note: `${get("readback_notifications", { status: "failed" })} gave up` },
+    { label: "Oldest pending alert", value: fmtSeconds(get("readback_oldest_pending_notification_seconds")) },
     { label: "Avg check duration", value: durCount ? fmtSeconds(durSum / durCount) : "—", note: "this process, since start" },
   ];
 
   return (
     <div className="stack">
-      <div className="page-head">
-        <div>
-          <h1>System</h1>
-          <div className="sub">Live from <code>/metrics</code> (Prometheus format). Point a Prometheus scraper at it with the API token as a bearer credential.</div>
-        </div>
-      </div>
+      <PageHeader
+        title="System"
+        description={<>How Readback itself is doing, live from <code>/metrics</code>. Point a Prometheus scraper at it with the API token as a bearer credential.</>}
+      />
       <ErrorBox error={error} />
       <div className="stat-tiles">
         {tiles.map((t) => (

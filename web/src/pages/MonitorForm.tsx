@@ -1,5 +1,9 @@
-import { useEffect, useState } from "react";
-import { api, type Extraction, type Monitor, type Spec } from "../api.ts";
+import { useEffect, useRef, useState } from "react";
+import { FlaskConical, Trash2 } from "lucide-react";
+import { PageHeader } from "../ui.tsx";
+import { api, type CheckDetail, type Extraction, type Monitor, type Spec } from "../api.ts";
+import { CheckView } from "../components/CheckView.tsx";
+import { toast } from "../toast.tsx";
 import { ErrorBox, navigate, useData } from "../lib.tsx";
 
 const EXAMPLE_ASSERTIONS = `[
@@ -46,6 +50,13 @@ export function MonitorForm({ id }: { id?: number }) {
   });
   const [error, setError] = useState<unknown>(null);
   const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<CheckDetail | null>(null);
+  const resultRef = useRef<HTMLElement>(null);
+  // On narrow screens the result sits above the form: bring it into view when it arrives.
+  useEffect(() => {
+    if (testResult && window.matchMedia("(max-width: 1240px)").matches) resultRef.current?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+  }, [testResult]);
 
   useEffect(() => {
     const m = existing?.monitor;
@@ -80,8 +91,8 @@ export function MonitorForm({ id }: { id?: number }) {
 
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((prev) => ({ ...prev, [k]: v }));
 
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  /** The API request body for the current form state, or null (with an error shown) if the form's JSON is invalid. */
+  const buildBody = (): Record<string, unknown> | null => {
     setError(null);
     let assertions: unknown, headers: unknown;
     try {
@@ -89,7 +100,7 @@ export function MonitorForm({ id }: { id?: number }) {
       headers = JSON.parse(f.headers || "{}");
     } catch (err) {
       setError(new Error(`Invalid JSON in assertions or headers: ${(err as Error).message}`));
-      return;
+      return null;
     }
     const [opMethod, ...opPath] = f.operation.split(" ");
     const body: Record<string, unknown> = {
@@ -135,12 +146,19 @@ export function MonitorForm({ id }: { id?: number }) {
     else if (auth.type === "bearer") body.auth = { type: "bearer", token: auth.token };
     else if (auth.type === "header") body.auth = { type: "header", headerName: auth.headerName, value: auth.value };
     else if (auth.type === "basic") body.auth = { type: "basic", username: auth.username, password: auth.password };
+    return body;
+  };
 
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const body = buildBody();
+    if (!body) return;
     setSaving(true);
     try {
       const r = editing
         ? await api<{ monitor: Monitor }>("PATCH", `/api/monitors/${id}`, body)
         : await api<{ monitor: Monitor }>("POST", "/api/monitors", body);
+      toast(editing ? "Monitor saved" : `Monitor "${r.monitor.name}" created`);
       navigate(`/monitors/${r.monitor.id}`);
     } catch (err) {
       setError(err);
@@ -149,10 +167,30 @@ export function MonitorForm({ id }: { id?: number }) {
     }
   };
 
+  // Run the configuration once without saving. When editing, the server
+  // fills in whatever is set to "keep" (stored credentials, login step).
+  const test = async () => {
+    const body = buildBody();
+    if (!body) return;
+    // A test doesn't need a name yet; an empty one would fail validation.
+    if (!String(body.name ?? "").trim()) delete body.name;
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const r = await api<{ result: Omit<CheckDetail, "id" | "trigger"> }>("POST", "/api/monitors/test", { ...body, ...(editing ? { monitorId: id } : {}) });
+      setTestResult({ ...r.result, id: 0, trigger: "test" });
+    } catch (err) {
+      setError(err);
+    } finally {
+      setTesting(false);
+    }
+  };
+
   const remove = async () => {
     if (!editing) return;
     try {
       await api("DELETE", `/api/monitors/${id}`);
+      toast("Monitor deleted");
       navigate("/");
     } catch (err) {
       setError(err);
@@ -161,20 +199,23 @@ export function MonitorForm({ id }: { id?: number }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   return (
-    <form onSubmit={submit} className="stack">
-      <div className="page-head">
-        <h1>{editing ? "Edit monitor" : "New monitor"}</h1>
-        <div className="spacer" />
-        {editing && (confirmDelete
-          ? <span className="row"><span className="small">Delete monitor and all its history?</span><button type="button" className="danger" onClick={remove}>Yes, delete</button><button type="button" onClick={() => setConfirmDelete(false)}>Cancel</button></span>
-          : <button type="button" className="danger" onClick={() => setConfirmDelete(true)}>Delete</button>)}
-        <button type="button" onClick={() => history.back()}>Cancel</button>
-        <button className="primary" disabled={saving}>{saving ? "Saving…" : "Save"}</button>
-      </div>
+    <form onSubmit={submit}>
+      <PageHeader
+        crumbs={editing ? [["Monitors", "#/"], [existing?.monitor.name ?? "Monitor", `#/monitors/${id}`]] : [["Monitors", "#/"]]}
+        title={editing ? "Edit monitor" : "New monitor"}
+        description={editing ? undefined : "Describe the request to make and what a correct answer looks like. Press Test at any point to try it without saving."}
+        actions={editing && (confirmDelete
+          ? <span className="row"><span className="small">Delete this monitor and all its history?</span><button type="button" className="danger" onClick={remove}>Delete monitor</button><button type="button" className="ghost" onClick={() => setConfirmDelete(false)}>Keep it</button></span>
+          : <button type="button" className="ghost danger" onClick={() => setConfirmDelete(true)}><Trash2 aria-hidden="true" /> Delete</button>)}
+      />
       <ErrorBox error={error} />
 
-      <div className="card">
-        <h2>Request</h2>
+      <div className={`form-layout${testResult ? "" : " no-result"}`}>
+      <div className="card" style={{ padding: "6px 24px" }}>
+
+      <section className="form-section">
+        <header><h2>Request</h2><p>What to call, and how often.</p></header>
+        <div>
         <div className="form-grid">
           <label className="field">Name<input required value={f.name} onChange={(e) => set("name", e.target.value)} /></label>
           <label className="field" style={{ gridColumn: "span 2" }}>URL<input required placeholder="https://api.example.com/users/1" value={f.url} onChange={(e) => set("url", e.target.value)} /></label>
@@ -193,11 +234,12 @@ export function MonitorForm({ id }: { id?: number }) {
           <label className="field">Request body<textarea value={f.body} onChange={(e) => set("body", e.target.value)} style={{ minHeight: 80 }} placeholder="optional" /></label>
         </div>
         <label className="check" style={{ marginTop: 10 }}><input type="checkbox" checked={f.followRedirects} onChange={(e) => set("followRedirects", e.target.checked)} /> Follow redirects (each hop is re-validated)</label>
-      </div>
+        </div>
+      </section>
 
-      <div className="card">
-        <h2>Authentication</h2>
-        <p className="hint">Credentials are encrypted at rest (AES-256-GCM) and are never returned by the API.</p>
+      <section className="form-section">
+        <header><h2>Authentication</h2><p>Encrypted at rest (AES-256-GCM) and never returned by the API.</p></header>
+        <div>
         <div className="form-grid">
           <label className="field">Type
             <select value={auth.type} onChange={(e) => setAuth({ ...auth, type: e.target.value as AuthType })}>
@@ -218,10 +260,12 @@ export function MonitorForm({ id }: { id?: number }) {
             <label className="field">Password<input type="password" autoComplete="off" value={auth.password} onChange={(e) => setAuth({ ...auth, password: e.target.value })} /></label>
           </>}
         </div>
-      </div>
+        </div>
+      </section>
 
-      <div className="card">
-        <h2>Contract</h2>
+      <section className="form-section">
+        <header><h2>Contract</h2><p>What a correct response must contain: an OpenAPI operation, your own assertions, or both.</p></header>
+        <div>
         <div className="form-grid">
           <label className="field">OpenAPI spec
             <select value={f.specId} onChange={(e) => { set("specId", e.target.value); set("operation", ""); }}>
@@ -249,14 +293,12 @@ export function MonitorForm({ id }: { id?: number }) {
           oneOf, gt/gte/lt/lte, minLength/maxLength. Also <code>{`{"target":"status"|"header"|"latency", …}`}</code>.{" "}
           <button type="button" className="link small" onClick={() => set("assertions", EXAMPLE_ASSERTIONS)}>Insert example</button>
         </div>
-      </div>
+        </div>
+      </section>
 
-      <div className="card">
-        <h2>Setup step (log in first)</h2>
-        <p className="hint">
-          Runs before every check (e.g. POST /login). Values from its response are injected as headers into the monitored request.
-          The body is a secret: encrypted at rest and never shown again. Extracted tokens are never stored.
-        </p>
+      <section className="form-section">
+        <header><h2>Setup step (log in first)</h2><p>For APIs behind a login: runs before every check and injects values from its response as headers. The body is a secret, and extracted tokens are never stored.</p></header>
+        <div>
         <div className="form-grid">
           <label className="field">Setup step
             <select value={setup.mode} onChange={(e) => setSetup({ ...setup, mode: e.target.value as SetupMode })}>
@@ -308,10 +350,12 @@ export function MonitorForm({ id }: { id?: number }) {
             </div>
           </div>
         )}
-      </div>
+        </div>
+      </section>
 
-      <div className="card">
-        <h2>Schema drift & incidents</h2>
+      <section className="form-section">
+        <header><h2>Schema drift & incidents</h2><p>How strict to be about shape changes, and how many failures it takes to open or close an incident.</p></header>
+        <div>
         <div className="form-grid">
           <label className="check"><input type="checkbox" checked={f.driftDetection} onChange={(e) => set("driftDetection", e.target.checked)} /> Detect schema drift (inferred baseline)</label>
           <label className="field">Learn baseline from N healthy responses<input type="number" min={1} max={100} value={f.baselineSamples} onChange={(e) => set("baselineSamples", Number(e.target.value))} /></label>
@@ -323,6 +367,30 @@ export function MonitorForm({ id }: { id?: number }) {
           <label className="field">Open incident after N failures<input type="number" min={1} max={20} value={f.failureThreshold} onChange={(e) => set("failureThreshold", Number(e.target.value))} /></label>
           <label className="field">Resolve after N successes<input type="number" min={1} max={20} value={f.recoveryThreshold} onChange={(e) => set("recoveryThreshold", Number(e.target.value))} /></label>
         </div>
+        </div>
+      </section>
+      </div>
+
+      {testResult && (
+        <aside className="card form-side" ref={resultRef} aria-label="Test result">
+          <div className="row" style={{ justifyContent: "space-between" }}>
+            <h2 style={{ margin: 0 }}>Test result</h2>
+            <button type="button" className="link small" onClick={() => setTestResult(null)}>Dismiss</button>
+          </div>
+          <p className="hint">One attempt with the settings on the left, no retries. Nothing was saved, so no incident or alert can result from it.</p>
+          <CheckView check={testResult} />
+        </aside>
+      )}
+      </div>
+
+      <div className="action-bar">
+        <span className="hint hide-sm">{testResult ? `Last test: ${testResult.status}` : "Nothing is saved until you press Save."}</span>
+        <div className="spacer" />
+        <button type="button" className="ghost" onClick={() => history.back()}>Cancel</button>
+        <button type="button" onClick={test} disabled={testing || !f.url.trim()} title="Send the request once and show the result. Nothing is saved.">
+          <FlaskConical aria-hidden="true" /> {testing ? "Testing…" : "Test"}
+        </button>
+        <button className="primary" disabled={saving}>{saving ? "Saving…" : editing ? "Save changes" : "Create monitor"}</button>
       </div>
     </form>
   );

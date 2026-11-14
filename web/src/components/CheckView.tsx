@@ -40,7 +40,7 @@ export function CheckView({ check }: { check: CheckDetail }) {
       <div className="row">
         <StatusBadge status={check.status} />
         {check.failureKind && <span className="pill">{humanize(check.failureKind)}</span>}
-        <span className="muted small">check #{check.id} · {check.trigger} · {fmtTime(check.startedAt)}</span>
+        <span className="muted small">{check.id > 0 ? `check #${check.id} · ${check.trigger}` : "test run (not saved)"} · {fmtTime(check.startedAt)}</span>
       </div>
       {check.errorMessage && <div className="error-box">{check.errorMessage}</div>}
 

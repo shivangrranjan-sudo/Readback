@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CheckStatus } from "./api.ts";
+import { liveConnected, subscribeLive } from "./live.ts";
 
 /** Tiny hash router: "#/monitors/3" -> ["monitors", "3"]. */
 export function useRoute(): string[] {
@@ -17,7 +18,13 @@ export const navigate = (path: string) => {
   window.location.hash = path;
 };
 
-/** Load data, optionally re-polling. Returns [data, error, reload]. */
+/**
+ * Load data, optionally keeping it fresh. Returns [data, error, reload].
+ *
+ * With `pollMs`, the data reloads the moment the server announces a change
+ * (live updates, see live.ts). Polling stays as the safety net: at `pollMs`
+ * while the live stream is down, and only every 30s while it is up.
+ */
 export function useData<T>(load: () => Promise<T>, deps: unknown[], pollMs?: number): [T | null, Error | null, () => void] {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<Error | null>(null);
@@ -36,8 +43,19 @@ export function useData<T>(load: () => Promise<T>, deps: unknown[], pollMs?: num
     setData(null);
     reload();
     if (!pollMs) return;
-    const t = setInterval(reload, pollMs);
-    return () => clearInterval(t);
+    let lastLoad = Date.now();
+    const refresh = () => {
+      lastLoad = Date.now();
+      reload();
+    };
+    const unsubscribe = subscribeLive(refresh);
+    const t = setInterval(() => {
+      if (!liveConnected() || Date.now() - lastLoad >= 30_000) refresh();
+    }, pollMs);
+    return () => {
+      unsubscribe();
+      clearInterval(t);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
   return [data, error, reload];
@@ -86,4 +104,28 @@ export function StatusBadge({ status, label }: { status: CheckStatus | "open" | 
 export function ErrorBox({ error }: { error: unknown }) {
   if (!error) return null;
   return <div className="error-box">{error instanceof Error ? error.message : String(error)}</div>;
+}
+
+/** A placeholder block shown while data loads (shimmers unless reduced motion is preferred). */
+export function Skeleton({ height = 16, width = "100%", radius = 8 }: { height?: number; width?: number | string; radius?: number }) {
+  return <span className="skeleton" style={{ height, width, borderRadius: radius }} aria-hidden="true" />;
+}
+
+/** The current time, re-rendered every `ms` (for countdowns such as "next check in 8s"). */
+export function useNow(ms = 1000): number {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), ms);
+    return () => clearInterval(t);
+  }, [ms]);
+  return now;
+}
+
+/** "in 8s", "in 4m", "due now" for a future timestamp. */
+export function timeUntil(iso: string, now: number): string {
+  const s = Math.round((new Date(iso).getTime() - now) / 1000);
+  if (s <= 0) return "due now";
+  if (s < 60) return `in ${s}s`;
+  if (s < 3600) return `in ${Math.round(s / 60)}m`;
+  return `in ${Math.round(s / 3600)}h`;
 }
