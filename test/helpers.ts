@@ -2,7 +2,8 @@ import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import { createDemoApp } from "../demo-api/app.ts";
 import type { AppContext } from "../src/context.ts";
-import { createPgliteDatabase } from "../src/db/database.ts";
+import { randomBytes } from "node:crypto";
+import { createPgDatabase, createPgliteDatabase, type Database } from "../src/db/database.ts";
 import { migrate } from "../src/db/migrate.ts";
 import { createApp } from "../src/http/app.ts";
 import { silentLogger } from "../src/lib/logger.ts";
@@ -24,7 +25,25 @@ export async function startStack() {
   const demo = createDemoApp({ slowMs: 600, timeoutMs: 5000 });
   const demoServer = await listen(demo.app);
 
-  const db = await createPgliteDatabase();
+  // Default: in-process PGlite. With TEST_DATABASE_URL, run against a real
+  // PostgreSQL server, isolated in a throwaway schema per stack.
+  let db: Database;
+  let dropSchema: (() => Promise<void>) | null = null;
+  const realUrl = process.env.TEST_DATABASE_URL;
+  if (realUrl) {
+    const schema = `test_${randomBytes(6).toString("hex")}`;
+    const admin = createPgDatabase(realUrl, 1);
+    await admin.exec(`CREATE SCHEMA ${schema}`);
+    const url = new URL(realUrl);
+    url.searchParams.set("options", `-c search_path=${schema}`);
+    db = createPgDatabase(url.toString(), 5);
+    dropSchema = async () => {
+      await admin.exec(`DROP SCHEMA ${schema} CASCADE`);
+      await admin.close();
+    };
+  } else {
+    db = await createPgliteDatabase();
+  }
   await migrate(db);
   const ctx: AppContext = {
     db,
@@ -60,6 +79,7 @@ export async function startStack() {
         await new Promise((r) => s.close(r));
       }
       await db.close();
+      await dropSchema?.();
     },
   };
 }

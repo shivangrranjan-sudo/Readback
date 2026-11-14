@@ -31,7 +31,7 @@ jobs:
   integration-postgres:
     # The default test suite runs on PGlite; this job also runs it against a
     # real PostgreSQL server to catch any driver/semantic differences.
-    name: Migrations + smoke test on PostgreSQL
+    name: Tests + end-to-end demo on PostgreSQL
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -55,8 +55,8 @@ jobs:
       - run: npm ci
       - run: npm run migrate
       - run: npm run migrate # idempotent second run
-      - name: Concurrency tests (multi-connection PostgreSQL)
-        run: node --test test/postgres.test.ts
+      - name: Full test suite on PostgreSQL (incl. multi-connection concurrency tests)
+        run: npm test
         env:
           TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
       - name: Reset database for the demo
