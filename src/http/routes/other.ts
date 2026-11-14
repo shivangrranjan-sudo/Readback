@@ -2,6 +2,8 @@ import { Router } from "express";
 import { z } from "zod";
 import type { AppContext } from "../../context.ts";
 import { getIncidentDetail, listIncidents } from "../../incidents/incidentService.ts";
+import { analyzeIncident, latestAnalysis } from "../../ai/analysisService.ts";
+import { notFound } from "../../lib/errors.ts";
 import { badRequest } from "../../lib/errors.ts";
 import {
   createChannel,
@@ -61,6 +63,19 @@ export function incidentRoutes(ctx: AppContext): Router {
     });
   });
   r.get("/incidents/:id", async (req, res) => res.json(await getIncidentDetail(ctx.db, parseId(req.params.id))));
+  // AI-assisted analysis (advisory; disabled unless configured).
+  r.get("/incidents/:id/analysis", async (req, res) => {
+    const id = parseId(req.params.id);
+    await getIncidentDetail(ctx.db, id); // 404 if missing
+    const a = await latestAnalysis(ctx.db, id);
+    if (!a) throw notFound("Analysis");
+    res.json({ analysis: a, enabled: Boolean(ctx.analyzer) });
+  });
+  r.post("/incidents/:id/analysis", async (req, res) => {
+    const id = parseId(req.params.id);
+    await getIncidentDetail(ctx.db, id);
+    res.status(201).json({ analysis: await analyzeIncident(ctx, id, { force: req.query.force === "true" }) });
+  });
   return r;
 }
 

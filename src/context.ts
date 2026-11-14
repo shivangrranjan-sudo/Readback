@@ -3,6 +3,7 @@ import type { Logger } from "./lib/logger.ts";
 import type { KeyRing } from "./security/secrets.ts";
 import type { SsrfPolicy } from "./security/ssrf.ts";
 import type { HttpRequestOptions, HttpResponse } from "./monitoring/httpClient.ts";
+import type { IncidentAnalyzer } from "./ai/analysis.ts";
 
 /**
  * Everything the services need, passed explicitly (no module-level singletons)
@@ -17,4 +18,6 @@ export interface AppContext {
   maxResponseBytes: number;
   /** Override outbound HTTP (tests). Defaults to the SSRF-safe client. */
   httpRequest?: (opts: HttpRequestOptions) => Promise<HttpResponse>;
+  /** Optional AI incident analysis. Absent = feature disabled. */
+  analyzer?: IncidentAnalyzer;
 }

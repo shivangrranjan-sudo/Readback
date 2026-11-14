@@ -21,6 +21,8 @@ const envSchema = z.object({
   WORKER_POLL_MS: z.coerce.number().int().min(100).max(60_000).default(1000),
   CHECK_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(30),
   MAX_RESPONSE_BYTES: z.coerce.number().int().min(1024).max(50 * 1024 * 1024).default(1024 * 1024),
+  AI_ANALYSIS_ENABLED: bool.default(false),
+  AI_MODEL: z.string().min(1).optional(),
   LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
   CORS_ORIGIN: z.string().default(""),
 });
@@ -38,6 +40,8 @@ export interface AppConfig {
   workerPollMs: number;
   maxResponseBytes: number;
   checkRetentionDays: number;
+  aiAnalysisEnabled: boolean;
+  aiModel: string | undefined;
   logLevel: "debug" | "info" | "warn" | "error";
   corsOrigin: string;
 }
@@ -65,6 +69,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     workerPollMs: e.WORKER_POLL_MS,
     maxResponseBytes: e.MAX_RESPONSE_BYTES,
     checkRetentionDays: e.CHECK_RETENTION_DAYS,
+    aiAnalysisEnabled: e.AI_ANALYSIS_ENABLED,
+    aiModel: e.AI_MODEL,
     logLevel: e.LOG_LEVEL,
     corsOrigin: e.CORS_ORIGIN,
   };

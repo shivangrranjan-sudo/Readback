@@ -5,6 +5,7 @@ import { createDatabase } from "./db/database.ts";
 import { migrate } from "./db/migrate.ts";
 import { createLogger } from "./lib/logger.ts";
 import { createSsrfPolicy } from "./security/ssrf.ts";
+import { createAnthropicAnalyzer } from "./ai/anthropicAnalyzer.ts";
 
 export const PROJECT_ROOT = path.resolve(import.meta.dirname, import.meta.dirname.includes(`${path.sep}dist${path.sep}`) ? "../.." : "..");
 
@@ -26,6 +27,7 @@ export async function bootstrap(component: string): Promise<{ config: AppConfig;
       policy: createSsrfPolicy(config.ssrfAllowedHosts),
       logger,
       maxResponseBytes: config.maxResponseBytes,
+      analyzer: config.aiAnalysisEnabled ? createAnthropicAnalyzer({ model: config.aiModel }) : undefined,
     },
   };
 }

@@ -22,3 +22,6 @@ Thumbs.db
 # Local embedded database (DATABASE_URL=pglite:...)
 data/
 *.tsbuildinfo
+
+# AI evaluation output
+eval-results/
