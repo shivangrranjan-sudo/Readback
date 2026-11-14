@@ -15,7 +15,16 @@
     "check-secrets": "node scripts/check-secrets.ts --all",
     "prepare": "git config core.hooksPath .githooks || true",
     "eval:ai": "node --env-file-if-exists=.env scripts/eval-ai.ts",
-    "cli": "node src/cli.ts"
+    "cli": "node src/cli.ts",
+    "live:init": "node scripts/live.ts init",
+    "live:up": "docker compose -f compose.live.yml --env-file .env.live up -d",
+    "live:update": "docker compose -f compose.live.yml --env-file .env.live up -d --build",
+    "live:down": "docker compose -f compose.live.yml --env-file .env.live down",
+    "live:ps": "docker compose -f compose.live.yml --env-file .env.live ps",
+    "live:logs": "docker compose -f compose.live.yml --env-file .env.live logs -f --tail 100",
+    "live:backup": "node scripts/live.ts backup",
+    "live:restore-test": "node scripts/live.ts restore-test",
+    "live:restore": "node scripts/live.ts restore"
   },
   "keywords": [
     "api",
