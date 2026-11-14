@@ -1,11 +1,11 @@
 # Architecture
 
-ContractPulse is a modular monolith: one codebase, deployable as an API process and one or more worker processes that share a PostgreSQL database. There is no message broker. Postgres is the queue (see [DECISIONS.md](DECISIONS.md#d3)).
+Readback is a modular monolith: one codebase, deployable as an API process and one or more worker processes that share a PostgreSQL database. There is no message broker. Postgres is the queue (see [DECISIONS.md](DECISIONS.md#d3)).
 
 ```mermaid
 flowchart LR
   UI[React dashboard] -->|REST + bearer token| API
-  subgraph App[ContractPulse process]
+  subgraph App[Readback process]
     API[HTTP API<br/>src/http] --> SVC[Services<br/>monitors / specs / drift / incidents]
     W[Worker<br/>src/worker/scheduler.ts] --> CS
     SVC --> CS[Check service<br/>src/monitoring/checkService.ts]

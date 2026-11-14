@@ -1,6 +1,6 @@
 # Security model
 
-ContractPulse makes outbound HTTP requests to user-supplied URLs and stores credentials for third-party APIs. Both are classic attack surfaces.
+Readback makes outbound HTTP requests to user-supplied URLs and stores credentials for third-party APIs. Both are classic attack surfaces.
 
 ## 1. SSRF (server-side request forgery)
 
@@ -56,17 +56,22 @@ ContractPulse makes outbound HTTP requests to user-supplied URLs and stores cred
 The optional AI feature is off by default (`AI_ANALYSIS_ENABLED`). When enabled, the model receives evidence built by [src/ai/evidence.ts](../src/ai/evidence.ts):
 - **Included:** failure kinds, HTTP status codes, latencies, check ids, JSON *paths* of contract issues and schema changes, assertion descriptions (which come from the user's own configuration), and the endpoint as scheme + host + path.
 - **Never included:** response bodies or values, headers, credentials, setup-step data, or URL query strings.
-- **Stored error messages are only forwarded where ContractPulse generates them without echoing response content.** JSON-parser errors can quote the body, so they are replaced with a fixed summary.
+- **Stored error messages are only forwarded where Readback generates them without echoing response content.** JSON-parser errors can quote the body, so they are replaced with a fixed summary.
 
 Tests assert that none of these secrets or values appear in the evidence ([test/ai.test.ts](../test/ai.test.ts)).
 
 ## 5. API surface
 
 - Every `/api` route and `/metrics` requires `Authorization: Bearer $API_TOKEN`, compared in constant time.
+- **Brute-force brake:** after 10 wrong tokens from one address within a minute, that address gets `429` until the minute passes. It is refused before its token is examined, so guessing can't continue during the lockout. Requests with no credentials are not counted. Behind a reverse proxy, set `TRUST_PROXY_HOPS` so the real client address is used (otherwise all clients share the proxy's address).
+- **Content-Security-Policy** on every response: scripts, styles, images and connections only from the dashboard's own origin, no inline scripts, no framing.
+- **The public status page is opt-in** (`PUBLIC_STATUS_PAGE`) and minimal: names, states, uptime and incident titles only. URLs, error messages and ids are never included ([test/features.test.ts](../test/features.test.ts)), and the result is cached so the endpoint can't be used to load the database.
+- **Exports never contain secrets**, and **alert text is escaped** for Slack and Discord so monitored systems cannot forge mentions or links.
+- **"Test before save"** goes through the same SSRF policy and validation as a saved monitor.
 - Bodies are limited to 2 MB, and all input is validated with zod (unknown fields rejected).
 - Property paths reject `__proto__`, `constructor` and `prototype`.
 - OpenAPI documents may only use local `$ref`s, and YAML alias expansion is capped.
-- Security headers: `nosniff`, `DENY` framing and `no-referrer`. `x-powered-by` is disabled.
+- Other security headers: `nosniff`, `DENY` framing and `no-referrer`. `x-powered-by` is disabled.
 - Docker: non-root user, production deps only, Postgres not published to the host, ports bound to `127.0.0.1`.
 
 ## 6. Repository hygiene

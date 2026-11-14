@@ -13,19 +13,27 @@ All `/api/*` endpoints require `Authorization: Bearer <API_TOKEN>`. Bodies are J
 | 401 | Missing or invalid token |
 | 404 | Not found |
 | 409 | Conflict (check already running, drift already accepted, spec in use) |
+| 422 | A monitor import had problems; the body lists them and nothing was changed |
+| 429 | Too many wrong tokens from this address; retry after the `Retry-After` seconds |
 
-Unauthenticated: `GET /health` (liveness) and `GET /ready` (database reachable).
+Unauthenticated: `GET /health` (liveness), `GET /ready` (database reachable) and, when enabled, `GET /public/status`.
 
 ## Monitors
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/api/dashboard` | Per-monitor summary: last status, last 30 results, open incident, drift count |
+| GET | `/api/dashboard` | Per-monitor summary: last status, last 30 results and their latencies, open incident, drift count, next run, checks and uptime over the last 24 h |
+| GET | `/api/timeline?minutes=60` | Every check of every monitor in the last 5–1440 minutes, oldest first (at most 5,000; `truncated` says when the cap was hit) |
+| GET | `/api/activity?limit=25` | Newest-first feed: incidents opened/resolved/re-categorised, schema drift first seen, alerts delivered/failed, maintenance started, monitors created |
 | GET | `/api/monitors` | List monitors |
 | POST | `/api/monitors` | Create (see body below) |
 | GET | `/api/monitors/:id` | Monitor + current baseline summary |
 | PATCH | `/api/monitors/:id` | Partial update (any create field) |
 | DELETE | `/api/monitors/:id` | Delete with all history |
+| POST | `/api/monitors/test` | Run a configuration once **without saving anything** → `{ result }` (see below) |
+| GET | `/api/monitors/export?format=yaml\|json` | Every monitor's configuration, without secrets |
+| POST | `/api/monitors/import` | `{ document, dryRun? }` → create or update monitors by name |
+| GET | `/api/events` | Live updates as Server-Sent Events |
 | POST | `/api/monitors/:id/check` | Run a check now → `{ check, incident }` |
 | GET | `/api/monitors/:id/checks?limit=&before=&status=` | Check history (cursor pagination by id) |
 | GET | `/api/checks/:checkId` | Full check detail |
@@ -133,6 +141,36 @@ The setup request runs before every check, through the same SSRF policy and limi
 }
 ```
 
+### Test before saving
+
+`POST /api/monitors/test` accepts the same fields as create (all optional except `url`) and returns the outcome of one attempt as `result`, shaped like a check. Nothing is stored: no check, no incident, no baseline learning, no alert.
+
+Pass `monitorId` to test an edit of a saved monitor. Any field you leave out comes from the saved monitor, including its stored credentials and login step, which never leave the server.
+
+### Export and import
+
+`GET /api/monitors/export` returns a document like:
+
+```yaml
+version: 1
+monitors:
+  - name: Users API
+    url: https://api.example.com/users/1
+    intervalSeconds: 300
+    openapi: { spec: users-v1, method: GET, path: "/users/{id}" }
+omittedSecrets:
+  - { monitor: Users API, auth: bearer }
+```
+
+- Secrets (`auth`, `setupStep`) are never exported; `omittedSecrets` lists what to re-enter. You may add `auth` or `setupStep` to the file before importing.
+- OpenAPI targets are exported by spec **name**, since ids differ between installations.
+- `POST /api/monitors/import` takes `{ document, dryRun }`, where `document` is the YAML/JSON text or the parsed object. Monitors are matched by name: an existing name is updated (keeping stored secrets the file doesn't mention), a new name is created, and nothing is deleted.
+- The whole document is validated first. If any monitor has a problem the response is `422` with `errors: [{ monitor, problems }]` and nothing is changed. `dryRun: true` reports `created` and `updated` without writing.
+
+### Live updates
+
+`GET /api/events` is a `text/event-stream`. After `event: ready` it sends `event: change` with `data: {"changed":["checks","incidents",…]}` whenever something changed, plus keep-alive comments. Events carry no data beyond the area names; clients re-fetch through the normal endpoints.
+
 ## Schema baselines and drift
 
 | Method | Path | Description |
@@ -142,6 +180,9 @@ The setup request runs before every check, through the same SSRF policy and limi
 | GET | `/api/monitors/:id/drifts?status=open\|accepted\|superseded` | Drift records |
 | GET | `/api/drifts/:id` | One drift |
 | POST | `/api/drifts/:id/accept` | Accept: creates baseline version N+1 → `{ drift, baseline }` |
+| GET | `/api/contracts` | Every monitor's request settings and learned shape, for `readback lock pull` → `{ contracts: [...] }` |
+
+Each contract has `name`, `method`, `url`, `headers` (non-secret only), `requestBody`, `auth` (the kind, e.g. `{ "type": "bearer" }`, never the value), `hasSetupStep`, `expectedStatusCodes`, `schemaIgnorePaths`, `consumedPaths`, `driftDetection` and `baseline` (`{ status, version, sampleCount, schema }` or `null`).
 
 ## OpenAPI specs
 
@@ -207,31 +248,48 @@ Enabled with `AI_ANALYSIS_ENABLED=true` and an Anthropic API key; otherwise the 
 
 Before an analysis is stored, any fact that cites an unknown check, or mentions a JSON path or HTTP status that isn't in the evidence, is removed and listed under `grounding.violations`. Provider failures and refusals return `502 ai_unavailable`.
 
+## Public status page
+
+`GET /public/status` needs no token and returns `404` unless `PUBLIC_STATUS_PAGE=true`. The dashboard renders it at `/#/status`.
+
+```json
+{ "generatedAt": "…", "days": 30, "overall": "operational",
+  "monitors": [{ "name": "Users API", "state": "operational", "uptimePercent": 99.95, "lastCheckedAt": "…",
+                 "incident": null, "daily": [{ "date": "2026-01-01", "uptimePercent": 100 }] }],
+  "recentIncidents": [{ "monitor": "Users API", "title": "…", "openedAt": "…", "resolvedAt": "…" }] }
+```
+
+`state` is `operational`, `degraded`, `down`, `maintenance` or `unknown`. Only enabled monitors appear, and only names, states, uptime and incident titles are exposed — never URLs, errors or ids. Responses are cached for 10 seconds.
+
 ## Metrics
 
 `GET /metrics` returns Prometheus text format and requires the API token as a bearer credential. It exposes:
 
-- **Gauges:** `contractpulse_monitors{state}`, `contractpulse_open_incidents`, `contractpulse_scheduler_lag_seconds`, `contractpulse_notifications{status}` and `contractpulse_oldest_pending_notification_seconds`.
-- **Counters and histograms:** `contractpulse_checks_total{status,failure_kind,trigger}`, `contractpulse_check_duration_seconds`, `contractpulse_webhook_deliveries_total{outcome}`, `contractpulse_http_requests_total{method,status}` and `contractpulse_http_request_duration_seconds`.
+- **Gauges:** `readback_monitors{state}`, `readback_open_incidents`, `readback_scheduler_lag_seconds`, `readback_notifications{status}` and `readback_oldest_pending_notification_seconds`.
+- **Counters and histograms:** `readback_checks_total{status,failure_kind,trigger}`, `readback_check_duration_seconds`, `readback_webhook_deliveries_total{outcome}`, `readback_http_requests_total{method,status}` and `readback_http_request_duration_seconds`.
 
 ## Notifications
 
 | Method | Path | Description |
 |---|---|---|
-| POST | `/api/notification-channels` | `{ name, url }` → channel + **one-time** `signingSecret` |
+| POST | `/api/notification-channels` | `{ name, url, kind? }` → channel + **one-time** `signingSecret`. `kind` is `webhook` (default), `slack` or `discord` |
 | GET | `/api/notification-channels` | List |
 | PATCH | `/api/notification-channels/:id` | `{ enabled }` |
 | DELETE | `/api/notification-channels/:id` | Delete |
 | GET | `/api/notifications` | Delivery log with per-attempt history |
+
+### Slack and Discord
+
+For `slack` and `discord` channels, `url` is the service's incoming-webhook URL and the message is formatted for that service (headline, monitor, endpoint, category, HTTP status and detail; duration and failure count on resolution). Text from monitored systems is escaped, so a monitor name or error message cannot trigger mentions or forge links.
 
 ### Webhook delivery
 
 ```http
 POST <channel url>
 Content-Type: application/json
-X-ContractPulse-Event: incident.opened
-X-ContractPulse-Delivery: 17
-X-ContractPulse-Signature: t=1794501333,v1=c8aae36f…
+X-Readback-Event: incident.opened
+X-Readback-Delivery: 17
+X-Readback-Signature: t=1794501333,v1=c8aae36f…
 ```
 
 ```json
@@ -242,4 +300,4 @@ X-ContractPulse-Signature: t=1794501333,v1=c8aae36f…
   "deliveryId": 17, "sentAt": "…" }
 ```
 
-To verify a delivery, compute `HMAC_SHA256(secret, "<t>.<raw body>")`, compare it to `v1` in constant time, and reject stale timestamps. Use `X-ContractPulse-Delivery` to de-duplicate. Failed deliveries are retried up to 8 times with exponential backoff (10 s, then 20 s, … up to 1 h, jittered).
+To verify a delivery, compute `HMAC_SHA256(secret, "<t>.<raw body>")`, compare it to `v1` in constant time, and reject stale timestamps. Use `X-Readback-Delivery` to de-duplicate. Failed deliveries are retried up to 8 times with exponential backoff (10 s, then 20 s, … up to 1 h, jittered).

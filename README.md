@@ -1,10 +1,10 @@
-# ContractPulse
+<h1><img src="docs/brand/readback-mark.svg" width="44" height="44" alt="" align="top"> Readback</h1>
 
 **API contract monitoring and schema-regression detection.**
 
-Uptime checks tell you an API answered. ContractPulse tells you whether it still answered *correctly*.
+Uptime checks tell you an API answered. Readback tells you whether it still answered *correctly*.
 
-Suppose an endpoint that used to return `{"id": 42, "name": "Alex"}` starts returning `{"id": 42, "fullName": "Alex"}`. It's still HTTP 200 and still "up", but every client reading `name` is now broken. ContractPulse catches that:
+Suppose an endpoint that used to return `{"id": 42, "name": "Alex"}` starts returning `{"id": 42, "fullName": "Alex"}`. It's still HTTP 200 and still "up", but every client reading `name` is now broken. Readback catches that:
 
 ```
 check #2: FAILED  HTTP 200 in 3ms
@@ -24,11 +24,17 @@ check #2: FAILED  HTTP 200 in 3ms
 - **Classifies failures** as timeout, network error, HTTP error, wrong content type, invalid JSON, contract violation, assertion failure, schema drift or latency anomaly. An HTTP 200 is never automatically "healthy".
 - **Spots latency regressions per endpoint** using robust statistics (median/MAD) rather than one global threshold. Slow is reported as *degraded*, which is different from *down*.
 - **Manages the incident lifecycle.** Thresholded open, one incident per ongoing problem, category changes, recovery and history, with deduplication guaranteed by the database.
-- **Sends webhook alerts** for incident open/resolve. They are signed with HMAC, delivered through a transactional outbox, retried with backoff, and every attempt is logged.
+- **Sends alerts** for incident open/resolve to Slack, Discord or any webhook. Generic webhooks are signed with HMAC; all are delivered through a transactional outbox, retried with backoff, and every attempt is logged.
 - **Schedules checks in the background** with per-monitor intervals, jitter, bounded retries and no overlapping runs. It scales to multiple workers using PostgreSQL `SKIP LOCKED`.
 - **Consumer-driven contracts.** A monitor can declare which fields its client reads. Those must be present, and changes elsewhere are informational rather than failures.
 - **Compares OpenAPI versions before you deploy.** Each change is classified as breaking, warning or info from the client's perspective, it shows which monitors would break, and it can migrate the safe ones.
 - **Checks APIs behind a login.** A setup step can log in, extract a token and call the endpoint with it; credentials are encrypted and tokens are never stored.
+- **Fails the build before a breaking change ships.** A command-line tool compares two OpenAPI files, or checks a running API against its spec, and exits non-zero when the contract is broken. See [Contract checks in CI](#contract-checks-in-ci).
+- **Lets you try a monitor before saving it.** "Test" runs the configuration once and shows the result without storing anything.
+- **Monitors as code.** Export every monitor to YAML (secrets are never included), keep it in git, and import it elsewhere with a dry-run preview.
+- **Updates the dashboard live** over Server-Sent Events, with polling as the fallback.
+- **A dashboard built for scanning.** A fleet timeline puts every check of every monitor on one time axis, so failures with a shared cause line up. There is also a sidebar with live counts, a command palette (Ctrl/⌘ K), keyboard shortcuts, and light and dark themes. It is accessible: WCAG AA contrast, full keyboard use, and respect for reduced-motion settings.
+- **Optional public status page** with per-service state and 30-day uptime. It exposes names and uptime only, never URLs or errors.
 - **Supports maintenance windows.** Planned work is recorded but doesn't open incidents, send alerts or count against uptime.
 - **Keeps long-term history cheaply.** Raw checks are retained for a configurable period, and hourly rollups (uptime, p50/p95 latency) are kept forever.
 - **Is observable itself** through a Prometheus `/metrics` endpoint (scheduler lag, outbox backlog, check results and durations).
@@ -38,6 +44,7 @@ check #2: FAILED  HTTP 200 in 3ms
   - AES-256-GCM credential encryption with key rotation,
   - log redaction,
   - no response bodies stored,
+  - sign-in lockout after repeated wrong tokens, and a strict Content-Security-Policy,
   - secret scanning in pre-commit hooks and CI.
 
 ## Quick start (no database install needed)
@@ -68,6 +75,10 @@ API_TOKEN=... DEMO_API_INTERNAL_URL=http://demo-api:4000 node scripts/demo.ts
 
 Compose runs `postgres`, `api` (HTTP only), `worker` (scheduler and webhooks) and `demo-api`.
 
+### Monitoring real APIs locally
+
+A separate live-testing stack (`compose.live.yml`, dashboard on http://localhost:3080) monitors real, public APIs with its own database, settings and backups, and never touches the demo. See [docs/LOCAL-TESTING.md](docs/LOCAL-TESTING.md).
+
 ## The demo
 
 `demo-api/` is a deliberately controllable API. You switch what it returns with `POST /__control/scenario {"scenario": "<name>"}`:
@@ -97,9 +108,49 @@ It also receives webhooks at `POST /webhooks` (view them at `GET /webhooks`), so
 |---|---|
 | ![](docs/screenshots/spec-compare.png) | ![](docs/screenshots/history.png) |
 
+## Contract checks in CI
+
+The same engine runs as a command-line tool, with no server or database:
+
+```bash
+# Would the new spec break existing clients? Exits 1 on a breaking change.
+npm run cli -- diff openapi-old.yaml openapi-new.yaml
+
+# Does the running API still match its spec?
+npm run cli -- check --spec openapi.yaml --operation "GET /users/{id}" --url http://localhost:8080/users/1
+```
+
+Exit codes are `0` (contract holds), `1` (contract broken) and `2` (usage or I/O error), so either command can gate a pull request. Add `--format json` for machine-readable output and `--fail-on warning` to be stricter. Try it on the bundled specs: `npm run cli -- diff demo-api/openapi.yaml demo-api/openapi-v2.yaml`.
+
+## Contract lockfile and verified types
+
+Most APIs you call have no OpenAPI spec you can trust. For those, Readback keeps a **contract lockfile**: `readback.lock.json`, committed next to your code, records the response *shape* of every API your project depends on (field names, types, which fields are optional or nullable; never the values). CI re-calls each API and fails the build when the live shape stops matching, the way `package-lock.json` pins dependencies. TypeScript types are generated from the same file, so your code is typed against shapes that CI keeps checking.
+
+```bash
+# Record an API's shape from a few live responses (or import days of observations: lock pull)
+npm run cli -- lock add "GitHub user" https://api.github.com/users/octocat --consume '$.login' --consume '$.public_repos'
+
+# Generate types from the lockfile
+npm run cli -- types                      # writes readback-types.ts
+
+# In CI: fail on breaking changes, and on a stale types file
+npm run cli -- lock verify
+npm run cli -- types --check
+```
+
+```ts
+import type { GithubUser } from "./readback-types.ts";
+const user = (await res.json()) as GithubUser;   // optional and nullable fields are typed as observed
+```
+
+- **Only what you read counts.** With `--consume`, a change to a field your code doesn't use is reported but doesn't fail the build.
+- **When an API changes on purpose,** `lock update <key>` records the new shape (extending the old one, so a field seen as `null` last week isn't forgotten) and prints exactly what changed; then `types` regenerates the types and the diff shows up in review.
+- **Start from real history.** `lock pull --server <url>` imports the shapes a running Readback has already learned, with credentials replaced by `${ENV}` references.
+- **No secrets in the file.** Credentials must be written as environment references (`--header 'Authorization: Bearer ${GITHUB_TOKEN}'`); a lockfile containing a plain-text credential is refused on write and on read.
+
 ## Engineering decisions
 
-Full write-ups are in [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D16). In short:
+Full write-ups are in [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D22). In short:
 
 - **OpenAPI is the primary contract** because it states intent explicitly. Inferred schemas are a fallback for the many APIs without accurate specs.
 - **Inferred baselines learn, then freeze.**
@@ -116,7 +167,7 @@ More docs: [Architecture](docs/ARCHITECTURE.md) · [API reference](docs/API.md) 
 
 ## Not implemented (deliberately)
 
-The scope is kept tight: multi-tenancy/RBAC, integrations beyond signed webhooks, full JSONPath, Swagger 2.0, external `$ref`s, regex assertions (ReDoS risk), GraphQL/gRPC/WebSockets, APM/tracing and status pages are out of scope. See [docs/ROADMAP.md](docs/ROADMAP.md) for what comes next.
+The scope is kept tight: multi-tenancy/RBAC, integrations beyond webhooks, Slack and Discord, full JSONPath, Swagger 2.0, external `$ref`s, regex assertions (ReDoS risk), GraphQL/gRPC/WebSockets and APM/tracing are out of scope. See [docs/ROADMAP.md](docs/ROADMAP.md) for what comes next.
 
 ## Project layout
 
@@ -128,10 +179,12 @@ src/
   maintenance/   retention + rollups, maintenance windows
   ai/            evidence builder, grounding validator, LLM analyzer
   incidents/     state machine + transactional application
-  notifications/ outbox, channels, webhook dispatcher
+  notifications/ outbox, channels, Slack/Discord/webhook formatting, dispatcher
+  status/        public status page data
+  cli/           command-line contract checks for CI
   security/      SSRF policy, credential encryption
   worker/        Postgres-backed scheduler
-  http/          Express app and routes
+  http/          Express app, routes, live-update stream, rate limiting
   db/            pg / PGlite adapters, migrations runner
 migrations/      SQL schema
 demo-api/        controllable fixture API + example OpenAPI spec
@@ -143,8 +196,8 @@ scripts/         demo walkthrough, secret scanner, AI evaluation harness
 ## Testing
 
 ```bash
-npm test                                   # 179 tests: unit, SSRF/network, end-to-end over HTTP (embedded Postgres)
-TEST_DATABASE_URL=postgres://… npm test    # the same suite on real PostgreSQL, + 3 concurrency tests (182)
+npm test                                   # 218 tests: unit, SSRF/network, CLI, end-to-end over HTTP (embedded Postgres)
+TEST_DATABASE_URL=postgres://… npm test    # the same suite on real PostgreSQL, + 3 concurrency tests (221)
 npm run eval:ai -- --fake                  # validate the AI evaluation harness (no API calls)
 npm run eval:ai -- --live                  # evaluate the real model (needs an API key; costs money)
 npm run typecheck

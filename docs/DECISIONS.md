@@ -5,7 +5,7 @@ Each entry records what was chosen, why, and what it costs.
 <a id="d1"></a>
 ## D1. OpenAPI is the primary contract; inferred schemas are the fallback
 
-**Choice.** If a monitor references an OpenAPI operation, live responses are validated against it: status, content type, required headers and the JSON body. Without a spec, ContractPulse *infers* a baseline from observed responses.
+**Choice.** If a monitor references an OpenAPI operation, live responses are validated against it: status, content type, required headers and the JSON body. Without a spec, Readback *infers* a baseline from observed responses.
 
 **Why.** A spec is an explicit, reviewable statement of intent. An inferred schema only records what the API happened to do. Inference is still valuable, because most third-party APIs don't publish accurate specs. But it has to be treated as a heuristic, with a human able to accept changes.
 
@@ -98,7 +98,7 @@ A monitor's `consumedPaths` doesn't filter evidence. Changes outside the consume
 
 ## D14. Spec diffs are judged from the client's side
 
-ContractPulse watches APIs from the consumer's point of view, so compatibility is asymmetric:
+Readback watches APIs from the consumer's point of view, so compatibility is asymmetric:
 - for **responses**, anything new that a client might receive is breaking (a new enum value, a newly nullable field, a widened type), while narrowing is safe;
 - for **requests**, a new required input is breaking.
 
@@ -116,13 +116,58 @@ The login step's body and credentials are encrypted with their own AES-GCM purpo
 - **Analyses are cached by evidence hash**, so repeated requests don't pay twice.
 - **Quality is measured, not assumed.** `npm run eval:ai` seeds incidents from the demo scenarios and scores grounding, citation accuracy, coverage of key facts, and whether the model admits insufficient evidence where the cause can't be known.
 
+## D17. The CI tool reuses the monitoring engine
+
+`readback diff` and `readback check` call the same spec-diff and check-runner code as the server, in one process with no database. A second implementation would drift from the first, and the value of a CI gate is that it judges exactly as production monitoring does. The CLI is a pure function of `(argv, io)` with a thin executable wrapper, so it is tested without spawning processes (plus one test that does, to pin the exit codes CI sees).
+
+The server blocks private addresses (SSRF). The CLI allow-lists the one host the user typed, because the person choosing the URL is the person running the command, and CI targets are usually `localhost`.
+
+## D18. Live updates by watching high-water marks, not an event bus
+
+Checks run in the worker, which may be another process or machine, so an in-memory event bus in the API would miss them. Postgres `LISTEN/NOTIFY` would work but needs a dedicated connection per API process and isn't available on the embedded test database.
+
+Instead one cheap query every two seconds reads a few high-water marks (newest check id, newest incident event, last monitor edit, …) and emits a `change` event when they move. It costs the same for 1 or 100 browsers, runs only while someone is listening, and works with any number of processes. Events carry no data, so the stream exposes nothing new; the browser re-fetches through the authenticated API. Polling remains as the fallback, slowed to 30 s while the stream is healthy.
+
+## D19. The public status page exposes the minimum
+
+It is for the people who use the monitored APIs, not for operators, and anyone can read it. So it is off by default, shows only enabled monitors, and returns names, a coarse state, uptime and our own fixed incident titles. Uptime combines hourly rollups with raw checks for hours not rolled up yet, each hour counted exactly once, so it is correct from the first check and after retention has deleted raw rows.
+
+## D20. Hardening found in review
+
+- **Leases cover the worst case.** A check may take every attempt, plus the login request, plus backoff sleeps. The lease formula is defined once and used by both the manual and scheduled paths, so a slow check can't be started twice.
+- **The worker's three jobs are independent.** Claiming checks, delivering alerts and retention used to run in sequence, so a slow webhook or a large cleanup delayed checks. Now only claiming is awaited; the others run in the background, one run at a time each.
+- **An interval change takes effect immediately:** the next run is never later than one new interval from now.
+- **Dropped database connections are survived.** The pool's idle-client errors are logged instead of crashing the process, stray promise rejections are logged, and shutdown has a hard deadline and closes idle keep-alive connections.
+- **AI evidence takes both ends of a long incident** (the first checks and the most recent), not just the earliest.
+
+## D21. The dashboard's design system
+
+- **Colour only carries meaning.** The interface is monochrome; green, amber and red are reserved for status, and one ink-blue for links, focus and selection. When almost nothing is coloured, a failure is impossible to miss.
+- **Design tokens.** Every colour, radius and shadow is a CSS variable, so dark mode is the same CSS with a second set of values. A tiny script applies the saved theme before first paint, so there is no flash. It is a separate file because the CSP forbids inline scripts.
+- **Bundled fonts and icons.** IBM Plex comes from `@fontsource` and the icons from `lucide-react`; both are bundled because the CSP only allows our own origin. No component library, CSS framework or charting library is used: the UI is small enough that plain CSS on tokens and hand-drawn SVG keep the bundle small and every behaviour explainable.
+- **One time axis for the whole fleet.** Per-monitor charts can't show that several APIs failed in the same minute. The fleet timeline (`GET /api/timeline`) can, and that usually points at a shared cause.
+- **Scanning over reading.** The Monitors page defaults to dense rows sorted problems-first, with cards as an option. Its headline is a sentence ("1 monitor is failing") rather than a set of big-number tiles.
+- **Shared in-flight requests instead of a data library.** Several components reload the same endpoint when a live update arrives. `api()` hands identical in-flight GETs the same promise, which solves that without adding React Query or SWR.
+
+## D22. A contract lockfile, and types derived from it
+
+Monitoring tells you an API changed; it doesn't tell your code. Hand-written types for a third-party API describe what its documentation promised, and nothing checks them afterwards. The lockfile closes that loop: the observed shape is committed, CI re-checks it against the live API (`lock verify`), and types are generated from it (`types`, with `--check` failing on a stale file). Every link in the chain is verified, so the types stay true.
+
+- **Same engine, same verdicts.** The lockfile stores the inferred schema the monitor already uses, and `verify` runs the monitor's check runner against it. "Breaking" means exactly what it means on the dashboard, consumer paths included.
+- **Deterministic output.** Sorted keys, no timestamps, and `update` leaves the file untouched when the shape didn't change, so the file only changes when an API did, and the diff names the field. Leaf schemas stay on one line and long lists get one item per line, to keep those diffs readable.
+- **A field only ever seen as `null` has no known type.** GitHub's `bio` is `null` for a user who never wrote one. Typing it `null` would be wrong, and calling its first real value a breaking change would be a false alarm. So it is `unknown` in the types, and a value appearing there is a compatible change, in the monitor as well as in CI. A field with a known type turning `null` is still breaking.
+- **`update` extends by default.** It merges new observations into the old shape rather than replacing it, so variation seen earlier (a field that is sometimes `null`) isn't forgotten because today's samples lacked it. `--fresh` replaces.
+- **No credentials in a committed file.** Credential headers and query parameters must be `${ENV}` references, enforced on read as well as write, and `lock pull` rewrites them that way.
+- **Repo content doesn't choose where secrets go.** `lock add` may call the host typed on the command line (as `check` does, D17). `verify` and `update` read URLs from a file a pull request can edit, so private and loopback addresses stay blocked unless `--allow-host` names them. That stops a PR from aiming CI's secrets at an internal address such as a cloud metadata endpoint. A PR can still change where a public request goes, so lockfile changes deserve the same review as code (GitHub doesn't give secrets to fork PRs).
+- **Not reproduced yet:** monitors with a login step (`setupStep`) are skipped by `lock pull`.
+
 ## D10. What is deliberately not implemented
 
 - **Multi-tenancy, users and RBAC.** A single bearer token protects the API.
-- **Notification integrations beyond signed generic webhooks.** Slack and others can consume webhooks.
+- **Notification integrations beyond webhooks, Slack and Discord**, and per-monitor alert routing.
 - **Full JSONPath.** A documented subset only.
 - **Swagger 2.0 and external `$ref`s.** Resolving the latter means fetching URLs, which is an SSRF risk.
 - **Regex assertions.** JavaScript regexes on untrusted input are a ReDoS risk.
-- **gRPC, GraphQL and WebSockets; APM and tracing; status pages; billing.**
+- **gRPC, GraphQL and WebSockets; APM and tracing; billing.**
 - **Table partitioning.** Retention deletes in batches (D11). At much higher volume, monthly partitions of `checks` would make retention a cheap `DROP PARTITION`.
 - **Token caching for setup steps** (D15).
