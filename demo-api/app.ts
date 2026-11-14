@@ -12,6 +12,7 @@
  * This is a test fixture: it is NOT part of ContractPulse's security boundary
  * and should only ever listen on localhost / an internal Docker network.
  */
+import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import express from "express";
@@ -116,6 +117,27 @@ export function createDemoApp(opts: { slowMs?: number; timeoutMs?: number } = {}
         await delay(hangMs);
         return void res.json(user);
     }
+  });
+
+  // ---- login + token-protected resource, for setup-step (multi-step) checks
+  const DEMO_USER = { username: "demo", password: "demo-password" };
+  const tokens = new Set<string>();
+  app.post("/auth/login", (req, res) => {
+    const { username, password } = req.body ?? {};
+    if (username !== DEMO_USER.username || password !== DEMO_USER.password) {
+      return void res.status(401).json({ error: "invalid credentials" });
+    }
+    const token = randomBytes(16).toString("hex");
+    tokens.add(token);
+    if (tokens.size > 1000) tokens.delete(tokens.values().next().value!);
+    res.setHeader("x-session-id", randomBytes(8).toString("hex"));
+    res.json({ access_token: token, token_type: "Bearer", expires_in: 300 });
+  });
+  app.get("/secure/users/42", (req, res) => {
+    const m = /^Bearer (.+)$/.exec(req.get("authorization") ?? "");
+    if (!m || !tokens.has(m[1]!)) return void res.status(401).json({ error: "unauthorized" });
+    res.setHeader("x-ratelimit-remaining", "99");
+    res.json(baseUser());
   });
 
   app.get("/users", (_req, res) => {

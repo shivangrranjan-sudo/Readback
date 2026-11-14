@@ -74,6 +74,31 @@ const ignorePath = z.string().max(300).refine((p) => {
   }
 }, "Invalid property path");
 
+const extractSchema = z
+  .discriminatedUnion("from", [
+    z.object({ from: z.literal("body"), path: ignorePath, toHeader: z.string().regex(HEADER_NAME), prefix: z.string().max(50).default("") }).strict(),
+    z.object({ from: z.literal("header"), name: z.string().regex(HEADER_NAME), toHeader: z.string().regex(HEADER_NAME), prefix: z.string().max(50).default("") }).strict(),
+  ])
+  .refine((e) => !RESERVED_HEADERS.has(e.toHeader.toLowerCase()), { message: "Cannot inject a reserved header" });
+
+/**
+ * Optional request run before each check (e.g. a login). Values extracted
+ * from its response are injected as headers into the monitored request.
+ * body and auth are secrets: encrypted at rest, never returned.
+ */
+export const setupStepInputSchema = z
+  .object({
+    url: z.string().trim().min(1).max(2048),
+    method: z.enum(["GET", "POST", "PUT", "PATCH"]).default("POST"),
+    headers: headersSchema.default({}),
+    body: z.unknown().nullable().default(null),
+    auth: authInputSchema.nullable().default(null),
+    extract: z.array(extractSchema).min(1).max(5),
+  })
+  .strict();
+export type SetupStepInput = z.infer<typeof setupStepInputSchema>;
+export type Extraction = SetupStepInput["extract"][number];
+
 /** All fields optional — used for PATCH. Creation additionally requires name and url. */
 export const monitorFieldsSchema = z.object({
   name: z.string().trim().min(1).max(200),
@@ -96,6 +121,7 @@ export const monitorFieldsSchema = z.object({
   schemaIgnorePaths: z.array(ignorePath).max(50),
   /** Fields this monitor's client depends on (consumer-driven contract). Empty = whole response. */
   consumedPaths: z.array(ignorePath).max(100),
+  setupStep: setupStepInputSchema.nullable(),
   baselineSamples: z.number().int().min(1).max(100),
   intervalSeconds: z.number().int().min(10).max(86_400),
   timeoutMs: z.number().int().min(100).max(60_000),
@@ -123,6 +149,7 @@ export const MONITOR_DEFAULTS = {
   driftDetection: true,
   schemaIgnorePaths: [],
   consumedPaths: [],
+  setupStep: null,
   baselineSamples: 5,
   intervalSeconds: 300,
   timeoutMs: 10_000,

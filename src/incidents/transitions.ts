@@ -87,6 +87,7 @@ const CATEGORY_TITLES: Record<FailureKind, string> = {
   schema_drift: "Response schema has drifted from the baseline",
   latency_anomaly: "Latency is significantly above baseline",
   configuration_error: "Monitor configuration could not be used",
+  setup_failed: "Setup (login) step is failing",
 };
 
 export function incidentTitle(category: string): string {

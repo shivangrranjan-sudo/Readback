@@ -19,11 +19,14 @@ import {
   serialiseBody,
   type AuthMeta,
   type AuthSecret,
+  type SetupStepInput,
   type MonitorCreate,
   type MonitorPatch,
 } from "./monitorInput.ts";
+import type { SetupStepPublic, SetupStepRuntime, SetupStepSecret } from "../monitoring/setupStep.ts";
 
 export const AUTH_PURPOSE = "contractpulse:monitor-auth";
+export const SETUP_PURPOSE = "contractpulse:monitor-setup-step";
 
 export interface Monitor {
   id: number;
@@ -40,6 +43,8 @@ export interface Monitor {
   driftDetection: boolean;
   schemaIgnorePaths: string[];
   consumedPaths: string[];
+  setupStep: SetupStepPublic | null;
+  setupSecretEncrypted: string | null;
   baselineSamples: number;
   intervalSeconds: number;
   timeoutMs: number;
@@ -75,6 +80,8 @@ interface MonitorRow {
   drift_detection: boolean;
   schema_ignore_paths: string[];
   consumed_paths: string[];
+  setup_step: SetupStepPublic | null;
+  setup_secret_encrypted: string | null;
   baseline_samples: number;
   interval_seconds: number;
   timeout_ms: number;
@@ -110,6 +117,8 @@ export function mapMonitor(r: MonitorRow): Monitor {
     driftDetection: r.drift_detection,
     schemaIgnorePaths: r.schema_ignore_paths,
     consumedPaths: r.consumed_paths,
+    setupStep: r.setup_step,
+    setupSecretEncrypted: r.setup_secret_encrypted,
     baselineSamples: r.baseline_samples,
     intervalSeconds: r.interval_seconds,
     timeoutMs: r.timeout_ms,
@@ -131,8 +140,12 @@ export function mapMonitor(r: MonitorRow): Monitor {
 
 /** API representation: never includes secret material. */
 export function publicMonitor(m: Monitor) {
-  const { authEncrypted: _omit, ...rest } = m;
-  return { ...rest, auth: m.auth ? { ...m.auth, configured: true } : null };
+  const { authEncrypted: _omit, setupSecretEncrypted: _omit2, ...rest } = m;
+  return {
+    ...rest,
+    auth: m.auth ? { ...m.auth, configured: true } : null,
+    setupStep: m.setupStep ? { ...m.setupStep, secretsConfigured: true } : null,
+  };
 }
 
 export async function getMonitor(db: Queryable, id: number, opts: { forUpdate?: boolean } = {}): Promise<Monitor> {
@@ -197,9 +210,35 @@ function prepareHeaders(headers: Record<string, string>, isJsonBody: boolean): R
   return out;
 }
 
+/** Split a setup step into its stored public part and encrypted secret part. */
+async function prepareSetupStep(ctx: AppContext, step: SetupStepInput): Promise<{ publicPart: SetupStepPublic; encrypted: string }> {
+  let body: ReturnType<typeof serialiseBody>;
+  try {
+    body = serialiseBody(step.body);
+  } catch (err) {
+    throw badRequest((err as Error).message);
+  }
+  const publicPart: SetupStepPublic = {
+    url: await checkDestination(ctx, step.url),
+    method: step.method,
+    headers: prepareHeaders(step.headers, body.isJson),
+    extract: step.extract,
+  };
+  const secret: SetupStepSecret = { body: body.body, bodyIsJson: body.isJson, auth: step.auth };
+  return { publicPart, encrypted: encryptSecret(ctx.keyRing, JSON.stringify(secret), SETUP_PURPOSE) };
+}
+
+/** Decrypt a monitor's setup step for execution (in memory only). */
+export function decryptSetupStep(ctx: AppContext, m: Monitor): SetupStepRuntime | null {
+  if (!m.setupStep || !m.setupSecretEncrypted) return null;
+  const secret = JSON.parse(decryptSecret(ctx.keyRing, m.setupSecretEncrypted, SETUP_PURPOSE)) as SetupStepSecret;
+  return { ...m.setupStep, body: secret.body, authHeaders: secret.auth ? authHeadersOf(secret.auth) : {} };
+}
+
 export async function createMonitor(ctx: AppContext, input: MonitorCreate): Promise<Monitor> {
   const v = { ...MONITOR_DEFAULTS, ...input };
   const url = await checkDestination(ctx, v.url);
+  const setup = v.setupStep ? await prepareSetupStep(ctx, v.setupStep) : null;
   if (v.openapi) await validateOpenapiTarget(ctx.db, v.openapi);
 
   let body: ReturnType<typeof serialiseBody>;
@@ -215,8 +254,8 @@ export async function createMonitor(ctx: AppContext, input: MonitorCreate): Prom
        name, url, method, headers, request_body, auth_meta, auth_encrypted, assertions,
        expected_status_codes, openapi_spec_id, openapi_method, openapi_path, drift_detection,
        schema_ignore_paths, baseline_samples, interval_seconds, timeout_ms, follow_redirects,
-       max_retries, failure_threshold, recovery_threshold, enabled, consumed_paths)
-     VALUES ($1,$2,$3,$4::jsonb,$5,$6::jsonb,$7,$8::jsonb,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)
+       max_retries, failure_threshold, recovery_threshold, enabled, consumed_paths, setup_step, setup_secret_encrypted)
+     VALUES ($1,$2,$3,$4::jsonb,$5,$6::jsonb,$7,$8::jsonb,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24::jsonb,$25)
      RETURNING *`,
     [
       v.name, url, v.method, JSON.stringify(prepareHeaders(v.headers, body.isJson)), body.body,
@@ -226,6 +265,7 @@ export async function createMonitor(ctx: AppContext, input: MonitorCreate): Prom
       v.openapi?.specId ?? null, v.openapi?.method ?? null, v.openapi?.path ?? null,
       v.driftDetection, v.schemaIgnorePaths, v.baselineSamples, v.intervalSeconds, v.timeoutMs,
       v.followRedirects, v.maxRetries, v.failureThreshold, v.recoveryThreshold, v.enabled, v.consumedPaths,
+      setup ? JSON.stringify(setup.publicPart) : null, setup?.encrypted ?? null,
     ],
   );
   ctx.logger.info("monitor created", { monitorId: r.rows[0]!.id });
@@ -271,6 +311,11 @@ export async function updateMonitor(ctx: AppContext, id: number, patch: MonitorP
   if (patch.driftDetection !== undefined) set("drift_detection", patch.driftDetection);
   if (patch.schemaIgnorePaths !== undefined) set("schema_ignore_paths", patch.schemaIgnorePaths);
   if (patch.consumedPaths !== undefined) set("consumed_paths", patch.consumedPaths);
+  if (patch.setupStep !== undefined) {
+    const setup = patch.setupStep ? await prepareSetupStep(ctx, patch.setupStep) : null;
+    set("setup_step", setup ? JSON.stringify(setup.publicPart) : null, "::jsonb");
+    set("setup_secret_encrypted", setup?.encrypted ?? null);
+  }
   if (patch.baselineSamples !== undefined) set("baseline_samples", patch.baselineSamples);
   if (patch.intervalSeconds !== undefined) set("interval_seconds", patch.intervalSeconds);
   if (patch.timeoutMs !== undefined) set("timeout_ms", patch.timeoutMs);

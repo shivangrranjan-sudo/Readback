@@ -15,7 +15,7 @@ import type { Queryable } from "../db/database.ts";
 import { getCurrentBaseline, learnFromObservation, recordDrift } from "../drift/baselineService.ts";
 import { applyCheckToIncidents, type TransitionResult } from "../incidents/incidentService.ts";
 import { conflict, notFound } from "../lib/errors.ts";
-import { decryptAuthHeaders, getMonitor, type Monitor } from "../monitors/monitorService.ts";
+import { decryptAuthHeaders, decryptSetupStep, getMonitor, type Monitor } from "../monitors/monitorService.ts";
 import { loadValidator } from "../specs/specService.ts";
 import { activeWindow } from "../maintenance/windows.ts";
 import { metrics } from "../lib/metrics.ts";
@@ -103,9 +103,11 @@ export async function executeMonitorCheck(
 
 async function performCheck(ctx: AppContext, monitor: Monitor): Promise<CheckOutcome> {
   let authHeaders: Record<string, string>;
+  let setupStep = null;
   let validator = null;
   try {
     authHeaders = decryptAuthHeaders(ctx, monitor);
+    setupStep = decryptSetupStep(ctx, monitor);
     if (monitor.openapi) validator = await loadValidator(ctx.db, monitor.openapi);
   } catch (err) {
     const now = new Date();
@@ -139,6 +141,7 @@ async function performCheck(ctx: AppContext, monitor: Monitor): Promise<CheckOut
       policy: ctx.policy,
       maxResponseBytes: ctx.maxResponseBytes,
       authHeaders,
+      setupStep,
       validator,
       activeBaseline: baseline?.status === "active" ? baseline.schema : null,
       latencyBaseline: computeBaseline(samples),

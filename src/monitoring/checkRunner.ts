@@ -25,6 +25,7 @@ import type { SsrfPolicy } from "../security/ssrf.ts";
 import { parsePath, pathsOverlap, resolvePath, type PathSegment } from "../contract/path.ts";
 import { httpRequest, RequestError, type HttpRequestOptions, type HttpResponse } from "./httpClient.ts";
 import { evaluateLatency, type LatencyBaseline, type LatencyVerdict } from "./latency.ts";
+import { runSetupStep, SetupStepError, type SetupStepRuntime } from "./setupStep.ts";
 
 export type CheckStatus = "passed" | "degraded" | "failed";
 
@@ -41,7 +42,8 @@ export type FailureKind =
   | "assertion_failed"
   | "schema_drift"
   | "latency_anomaly"
-  | "configuration_error";
+  | "configuration_error"
+  | "setup_failed";
 
 export interface CheckTarget {
   url: string;
@@ -64,6 +66,8 @@ export interface CheckDependencies {
   maxResponseBytes: number;
   /** Decrypted credential headers. Never logged or persisted. */
   authHeaders?: Record<string, string>;
+  /** Decrypted setup step (e.g. login) to run before the request. */
+  setupStep?: SetupStepRuntime | null;
   validator?: OperationValidator | null;
   /** Only an *active* baseline is used for diffing; learning baselines are not. */
   activeBaseline?: SchemaNode | null;
@@ -140,6 +144,22 @@ export async function runCheck(target: CheckTarget, deps: CheckDependencies): Pr
     return outcome;
   };
 
+  // ---- 0. Setup step (e.g. login → token). Extracted values become headers.
+  let injected: Record<string, string> = {};
+  if (deps.setupStep) {
+    try {
+      injected = await runSetupStep(deps.setupStep, {
+        request,
+        policy: deps.policy,
+        timeoutMs: target.timeoutMs,
+        maxResponseBytes: deps.maxResponseBytes,
+      });
+    } catch (err) {
+      outcome.attempts = 1;
+      return finish("failed", "setup_failed", err instanceof SetupStepError ? err.message : "Setup step failed");
+    }
+  }
+
   // ---- 1. Request, retrying transient failures a bounded number of times.
   let res: HttpResponse | null = null;
   let lastError: unknown = null;
@@ -152,7 +172,7 @@ export async function runCheck(target: CheckTarget, deps: CheckDependencies): Pr
       res = await request({
         url: target.url,
         method: target.method,
-        headers: { ...target.headers, ...(deps.authHeaders ?? {}) },
+        headers: { ...target.headers, ...(deps.authHeaders ?? {}), ...injected },
         body: target.requestBody,
         timeoutMs: target.timeoutMs,
         maxResponseBytes: deps.maxResponseBytes,
