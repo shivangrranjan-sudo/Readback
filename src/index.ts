@@ -14,10 +14,12 @@ const app = createApp(ctx, {
   apiToken: config.apiToken,
   corsOrigin: config.corsOrigin,
   staticDir: path.join(PROJECT_ROOT, "web", "dist"),
+  publicStatusPage: config.publicStatusPage,
+  trustProxyHops: config.trustProxyHops,
 });
 
 const server = app.listen(config.port, config.host, () => {
-  ctx.logger.info(`ContractPulse API listening on http://${config.host}:${config.port}`);
+  ctx.logger.info(`Readback API listening on http://${config.host}:${config.port}`);
 });
 
 const worker = config.runWorker
@@ -25,7 +27,15 @@ const worker = config.runWorker
   : null;
 
 onShutdown(async () => {
-  await new Promise<void>((resolve) => server.close(() => resolve()));
+  // close() stops accepting connections but waits for open ones. Idle
+  // keep-alive sockets would hold it open indefinitely, so drop those now and
+  // anything still busy after a grace period.
+  const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+  (app.locals.closeStreams as () => void)(); // end live-update streams so they don't hold the server open
+  server.closeIdleConnections();
+  const force = setTimeout(() => server.closeAllConnections(), 10_000);
+  await closed;
+  clearTimeout(force);
   await worker?.stop();
   await ctx.db.close();
 });

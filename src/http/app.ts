@@ -7,6 +7,9 @@ import { AppError } from "../lib/errors.ts";
 import { redactString } from "../lib/logger.ts";
 import { metrics } from "../lib/metrics.ts";
 import { renderMetrics } from "./metricsEndpoint.ts";
+import { createRateLimiter } from "./rateLimit.ts";
+import { createEventHub } from "./events.ts";
+import { buildStatusPage, cached } from "../status/statusPage.ts";
 import { monitorRoutes } from "./routes/monitors.ts";
 import { incidentRoutes, maintenanceRoutes, notificationRoutes, specRoutes } from "./routes/other.ts";
 
@@ -15,7 +18,38 @@ export interface AppOptions {
   corsOrigin?: string;
   /** Directory with the built dashboard (web/dist). Served at / when present. */
   staticDir?: string;
+  /** Wrong tokens allowed per address per window before a lockout (default 10 per minute). */
+  authFailureLimit?: number;
+  authFailureWindowMs?: number;
+  /**
+   * Number of reverse proxies in front of the API. 0 (default) = use the
+   * socket address. Set it only when a proxy you control sets
+   * X-Forwarded-For; otherwise clients could spoof their address.
+   */
+  trustProxyHops?: number;
+  /** Serve the unauthenticated, read-only status page data at /public/status. */
+  publicStatusPage?: boolean;
+  /** How often the live-update stream looks for changes (default 2000 ms). */
+  liveUpdateIntervalMs?: number;
 }
+
+/**
+ * The dashboard loads only its own scripts and talks only to its own origin,
+ * so even if an attacker managed to inject markup it could not load or call
+ * anything external. 'unsafe-inline' is needed for styles only (React sets
+ * style attributes); inline scripts stay forbidden.
+ */
+const CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data:",
+  "connect-src 'self'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join("; ");
 
 /** Constant-time comparison of bearer tokens (hash first so lengths always match). */
 function tokenMatches(provided: string, expected: string): boolean {
@@ -27,7 +61,7 @@ function tokenMatches(provided: string, expected: string): boolean {
 export function createApp(ctx: AppContext, options: AppOptions): express.Express {
   const app = express();
   app.disable("x-powered-by");
-  app.set("trust proxy", false);
+  app.set("trust proxy", options.trustProxyHops && options.trustProxyHops > 0 ? options.trustProxyHops : false);
 
   app.use((req, res, next) => {
     const id = randomUUID();
@@ -35,10 +69,12 @@ export function createApp(ctx: AppContext, options: AppOptions): express.Express
     res.setHeader("x-content-type-options", "nosniff");
     res.setHeader("referrer-policy", "no-referrer");
     res.setHeader("x-frame-options", "DENY");
+    res.setHeader("content-security-policy", CONTENT_SECURITY_POLICY);
     const started = Date.now();
     res.on("finish", () => {
       metrics.httpRequests.inc({ method: req.method, status: `${Math.floor(res.statusCode / 100)}xx` });
-      metrics.httpDuration.observe((Date.now() - started) / 1000);
+      // A live-update stream stays open for minutes by design; it would distort the latency histogram.
+      if (req.path !== "/api/events") metrics.httpDuration.observe((Date.now() - started) / 1000);
       ctx.logger.info("http request", {
         requestId: id,
         method: req.method,
@@ -65,7 +101,7 @@ export function createApp(ctx: AppContext, options: AppOptions): express.Express
   app.use(express.json({ limit: "2mb" }));
 
   app.get("/health", (_req, res) => {
-    res.json({ status: "ok", service: "ContractPulse" });
+    res.json({ status: "ok", service: "Readback" });
   });
 
   app.get("/ready", async (_req, res) => {
@@ -78,16 +114,45 @@ export function createApp(ctx: AppContext, options: AppOptions): express.Express
   });
 
   // Everything under /api (and /metrics) requires the API token.
+  // Brute-force brake: an address that keeps presenting wrong tokens is
+  // locked out for the rest of the window (see rateLimit.ts).
+  const authFailures = createRateLimiter({
+    limit: options.authFailureLimit ?? 10,
+    windowMs: options.authFailureWindowMs ?? 60_000,
+  });
   const requireToken = (req: Request, res: Response, next: NextFunction) => {
+    const client = req.ip ?? "unknown";
+    const wait = authFailures.blockedFor(client);
+    if (wait > 0) {
+      res.setHeader("retry-after", String(wait));
+      return void res.status(429).json({ error: { code: "too_many_attempts", message: `Too many failed sign-in attempts. Try again in ${wait}s.` } });
+    }
     const header = req.get("authorization") ?? "";
     const match = /^Bearer (.+)$/.exec(header);
     if (!match || !tokenMatches(match[1]!, options.apiToken)) {
-      res.setHeader("www-authenticate", 'Bearer realm="contractpulse"');
+      // A request with no credentials at all is not a guess; only count wrong tokens.
+      if (match && authFailures.hit(client)) ctx.logger.warn("address locked out after repeated invalid API tokens", { client });
+      res.setHeader("www-authenticate", 'Bearer realm="readback"');
       return void res.status(401).json({ error: { code: "unauthorized", message: "Missing or invalid API token" } });
     }
     next();
   };
   app.use("/api", requireToken);
+
+  // Public status page data: opt-in, minimal and cached (see statusPage.ts).
+  const statusPage = cached(() => buildStatusPage(ctx.db), 10_000);
+  app.get("/public/status", async (_req, res) => {
+    if (!options.publicStatusPage) {
+      return void res.status(404).json({ error: { code: "not_found", message: "The public status page is not enabled" } });
+    }
+    res.setHeader("cache-control", "public, max-age=10");
+    res.json(await statusPage());
+  });
+
+  // Live updates for the dashboard (Server-Sent Events).
+  const events = createEventHub(ctx, { intervalMs: options.liveUpdateIntervalMs });
+  app.locals.closeStreams = () => events.close();
+  app.get("/api/events", events.handler);
 
   // Prometheus scrape endpoint (send the API token as a bearer credential).
   app.get("/metrics", requireToken, async (_req, res) => {

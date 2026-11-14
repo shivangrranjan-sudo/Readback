@@ -84,8 +84,44 @@ export async function dashboardSummary(db: Queryable) {
             EXISTS (SELECT 1 FROM maintenance_windows w WHERE (w.monitor_id = m.id OR w.monitor_id IS NULL)
                       AND w.starts_at <= now() AND w.ends_at > now()) AS "inMaintenance",
             COALESCE((SELECT json_agg(s.status ORDER BY s.id) FROM
-               (SELECT id, status FROM checks c WHERE c.monitor_id = m.id ORDER BY id DESC LIMIT 30) s), '[]'::json) AS "recentStatuses"
-       FROM monitors m ORDER BY m.id`,
+               (SELECT id, status FROM checks c WHERE c.monitor_id = m.id ORDER BY id DESC LIMIT 30) s), '[]'::json) AS "recentStatuses",
+            -- Same 30 checks as recentStatuses, for the card's latency sparkline (null = no response).
+            COALESCE((SELECT json_agg(s.latency_ms ORDER BY s.id) FROM
+               (SELECT id, latency_ms FROM checks c WHERE c.monitor_id = m.id ORDER BY id DESC LIMIT 30) s), '[]'::json) AS "recentLatencies",
+            m.next_run_at AS "nextRunAt",
+            -- Last 24 hours, maintenance excluded; "up" = passed or degraded (same rule as history and the status page).
+            u.judged AS "checks24h",
+            CASE WHEN u.judged > 0 THEN round(100.0 * u.up / u.judged, 2)::float END AS "uptime24h"
+       FROM monitors m
+       CROSS JOIN LATERAL (
+         SELECT count(*)::int AS judged, count(*) FILTER (WHERE c.status <> 'failed')::int AS up
+           FROM checks c
+          WHERE c.monitor_id = m.id AND NOT c.in_maintenance AND c.started_at >= now() - interval '24 hours'
+       ) u
+      ORDER BY m.id`,
   );
   return r.rows;
+}
+
+/**
+ * Every check across all monitors in a recent window, oldest first, for the
+ * fleet timeline on the Monitors page. Seeing all monitors on one time axis
+ * shows correlated failures (everything red at 14:02 = a shared dependency)
+ * that per-monitor views hide. Capped so a large fleet can't return an
+ * unbounded payload; when capped, the newest checks are kept.
+ */
+export async function fleetTimeline(db: Queryable, minutes = 60, cap = 5000) {
+  const window = Math.min(Math.max(Math.trunc(minutes), 5), 1440);
+  const r = await db.query<{ monitorId: number; id: number; status: string; latencyMs: number | null; at: Date; inMaintenance: boolean }>(
+    `SELECT * FROM (
+       SELECT monitor_id AS "monitorId", id, status, latency_ms AS "latencyMs", started_at AS at, in_maintenance AS "inMaintenance"
+         FROM checks
+        WHERE started_at >= now() - make_interval(mins => $1)
+        ORDER BY started_at DESC
+        LIMIT $2) t
+     ORDER BY at`,
+    [window, cap],
+  );
+  const now = new Date();
+  return { from: new Date(now.getTime() - window * 60_000), to: now, minutes: window, truncated: r.rows.length === cap, checks: r.rows };
 }

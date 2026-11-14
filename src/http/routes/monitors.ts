@@ -3,10 +3,13 @@ import { z } from "zod";
 import type { AppContext } from "../../context.ts";
 import { acceptDrift, getCurrentBaseline, getDrift, listBaselines, listDrifts, resetBaseline } from "../../drift/baselineService.ts";
 import { badRequest } from "../../lib/errors.ts";
-import { dashboardSummary, getCheck, latencyOverview, listChecks } from "../../monitoring/checkQueries.ts";
+import { dashboardSummary, fleetTimeline, getCheck, latencyOverview, listChecks } from "../../monitoring/checkQueries.ts";
 import { executeMonitorCheck } from "../../monitoring/checkService.ts";
+import { listActivity } from "../../monitoring/activity.ts";
 import { monitorHistory } from "../../maintenance/retention.ts";
+import { monitorTestSchema, testMonitorConfig } from "../../monitoring/testRun.ts";
 import { monitorCreateSchema, monitorPatchSchema } from "../../monitors/monitorInput.ts";
+import { exportAsYaml, exportMonitors, importMonitors } from "../../monitors/portability.ts";
 import {
   createMonitor,
   deleteMonitor,
@@ -25,6 +28,18 @@ export function monitorRoutes(ctx: AppContext): Router {
     res.json({ monitors: await dashboardSummary(ctx.db) });
   });
 
+  // Every check across all monitors in the last N minutes (the fleet timeline).
+  r.get("/timeline", async (req, res) => {
+    const q = z.object({ minutes: z.coerce.number().int().min(5).max(1440).default(60) }).safeParse(req.query);
+    if (!q.success) throw badRequest("Invalid timeline query (minutes 5-1440)");
+    res.json(await fleetTimeline(ctx.db, q.data.minutes));
+  });
+
+  // The "Recent activity" feed on the Monitors page.
+  r.get("/activity", async (req, res) => {
+    res.json({ items: await listActivity(ctx.db, optionalInt(req.query.limit, "limit")) });
+  });
+
   r.get("/monitors", async (_req, res) => {
     const monitors = await listMonitors(ctx.db);
     res.json({ count: monitors.length, monitors: monitors.map(publicMonitor) });
@@ -34,6 +49,33 @@ export function monitorRoutes(ctx: AppContext): Router {
     const input = parseBody(monitorCreateSchema, req.body);
     const monitor = await createMonitor(ctx, input);
     res.status(201).json({ monitor: publicMonitor(monitor) });
+  });
+
+  // Monitors as code: download every monitor's configuration (no secrets)...
+  r.get("/monitors/export", async (req, res) => {
+    const doc = await exportMonitors(ctx);
+    if (req.query.format === "json") return void res.json(doc);
+    res.setHeader("content-disposition", 'attachment; filename="readback-monitors.yaml"');
+    res.type("application/yaml").send(exportAsYaml(doc));
+  });
+
+  // ...and apply such a document: existing names are updated, new names created.
+  r.post("/monitors/import", async (req, res) => {
+    const input = parseBody(
+      z.object({
+        document: z.union([z.string().min(1).max(2_000_000), z.record(z.string(), z.unknown())]),
+        dryRun: z.boolean().optional(),
+      }).strict(),
+      req.body,
+    );
+    const result = await importMonitors(ctx, input);
+    res.status(result.errors.length > 0 ? 422 : 200).json(result);
+  });
+
+  // Try a configuration once without saving anything (the form's "Test" button).
+  r.post("/monitors/test", async (req, res) => {
+    const outcome = await testMonitorConfig(ctx, parseBody(monitorTestSchema, req.body));
+    res.json({ result: outcome });
   });
 
   r.get("/monitors/:id", async (req, res) => {
@@ -130,6 +172,7 @@ export function monitorRoutes(ctx: AppContext): Router {
   r.post("/drifts/:driftId/accept", async (req, res) => {
     res.json(await acceptDrift(ctx, parseId(req.params.driftId, "drift id")));
   });
+
 
   return r;
 }

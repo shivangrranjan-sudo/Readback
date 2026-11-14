@@ -25,6 +25,8 @@ const envSchema = z.object({
   AI_MODEL: z.string().min(1).optional(),
   LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
   CORS_ORIGIN: z.string().default(""),
+  PUBLIC_STATUS_PAGE: bool.default(false),
+  TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(10).default(0),
 });
 
 export interface AppConfig {
@@ -44,6 +46,8 @@ export interface AppConfig {
   aiModel: string | undefined;
   logLevel: "debug" | "info" | "warn" | "error";
   corsOrigin: string;
+  publicStatusPage: boolean;
+  trustProxyHops: number;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -73,5 +77,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     aiModel: e.AI_MODEL,
     logLevel: e.LOG_LEVEL,
     corsOrigin: e.CORS_ORIGIN,
+    publicStatusPage: e.PUBLIC_STATUS_PAGE,
+    trustProxyHops: e.TRUST_PROXY_HOPS,
   };
 }
