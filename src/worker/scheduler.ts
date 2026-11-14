@@ -9,7 +9,9 @@
  *      one interval ahead with ±5% jitter, so monitors created together don't
  *      fire in lock-step forever.
  *   2. Execute claimed checks with bounded concurrency.
- *   3. Deliver pending webhook notifications.
+ *   3. Kick off delivery of pending notifications (in the background, so a
+ *      slow receiver never delays the next claim).
+ * Rollups and retention run on their own hourly timer, outside this loop.
  *
  * Why not BullMQ/Redis? At this scale Postgres already gives us everything a
  * queue would: atomic claiming, leases, durability and multi-worker safety —
@@ -18,7 +20,7 @@
  */
 import type { AppContext } from "../context.ts";
 import { dispatchDueNotifications } from "../notifications/dispatcher.ts";
-import { executeMonitorCheck } from "../monitoring/checkService.ts";
+import { executeMonitorCheck, leaseSecondsSql } from "../monitoring/checkService.ts";
 import { runRetention } from "../maintenance/retention.ts";
 
 export async function claimDueMonitors(ctx: AppContext, limit: number): Promise<number[]> {
@@ -32,7 +34,7 @@ export async function claimDueMonitors(ctx: AppContext, limit: number): Promise<
         LIMIT $1
         FOR UPDATE SKIP LOCKED)
      UPDATE monitors m
-        SET lease_expires_at = now() + make_interval(secs => (m.timeout_ms * (m.max_retries + 1)) / 1000.0 + 60),
+        SET lease_expires_at = now() + make_interval(secs => ${leaseSecondsSql("m.")}),
             next_run_at = now() + make_interval(secs => m.interval_seconds * (0.95 + random() * 0.1))
        FROM due WHERE m.id = due.id
      RETURNING m.id`,
@@ -62,7 +64,9 @@ export function startWorker(ctx: AppContext, opts: WorkerOptions): Worker {
   let timer: NodeJS.Timeout | null = null;
   let stopping = false;
   let ticking: Promise<void> | null = null;
-  let lastMaintenance = 0;
+  let dispatching: Promise<void> | null = null;
+  let maintaining: Promise<void> | null = null;
+  let maintenanceTimer: NodeJS.Timeout | null = null;
   const maintenanceEvery = opts.maintenanceIntervalMs ?? 3_600_000;
   const log = ctx.logger.child({ component: "worker" });
 
@@ -74,19 +78,41 @@ export function startWorker(ctx: AppContext, opts: WorkerOptions): Worker {
     inFlight.add(p);
   };
 
+  // The three jobs are independent: a failure or a slow run of one must not
+  // delay the others. Claiming is awaited (it is one fast query); webhook
+  // delivery and retention run in the background, one run at a time each.
+  const dispatch = () => {
+    if (dispatching) return dispatching;
+    dispatching = dispatchDueNotifications(ctx)
+      .then(() => undefined)
+      .catch((err) => log.error("notification dispatch failed", { error: err }))
+      .finally(() => {
+        dispatching = null;
+      });
+    return dispatching;
+  };
+
+  const maintain = () => {
+    if (maintaining) return maintaining;
+    maintaining = runRetention(ctx, { retentionDays: opts.retentionDays ?? 30 })
+      .then((r) => {
+        if (r.ran) log.debug("retention run", { ...r });
+      })
+      .catch((err) => log.error("retention run failed", { error: err }))
+      .finally(() => {
+        maintaining = null;
+      });
+    return maintaining;
+  };
+
   const tick = async () => {
     try {
       const ids = await claimDueMonitors(ctx, opts.concurrency - inFlight.size);
       ids.forEach(runOne);
-      await dispatchDueNotifications(ctx);
-      if (Date.now() - lastMaintenance >= maintenanceEvery) {
-        lastMaintenance = Date.now();
-        const r = await runRetention(ctx, { retentionDays: opts.retentionDays ?? 30 });
-        if (r.ran) log.debug("retention run", { ...r });
-      }
     } catch (err) {
-      log.error("worker tick failed", { error: err });
+      log.error("claiming due monitors failed", { error: err });
     }
+    void dispatch();
   };
 
   const loop = () => {
@@ -99,20 +125,28 @@ export function startWorker(ctx: AppContext, opts: WorkerOptions): Worker {
   if (opts.autoStart !== false) {
     log.info("worker started", { concurrency: opts.concurrency, pollMs: opts.pollMs });
     loop();
+    // Rollups + retention on their own clock, never inside the check loop.
+    void maintain();
+    maintenanceTimer = setInterval(() => void maintain(), maintenanceEvery);
+    maintenanceTimer.unref();
   }
 
   return {
     async tick() {
       await tick();
       await Promise.all([...inFlight]);
+      // Checks may have queued notifications: deliver those too.
+      await dispatching;
+      await dispatch();
     },
     async stop() {
       stopping = true;
       if (timer) clearTimeout(timer);
+      if (maintenanceTimer) clearInterval(maintenanceTimer);
       await ticking;
       // Graceful shutdown: let running checks finish so their results and
       // leases are written rather than abandoned.
-      await Promise.all([...inFlight]);
+      await Promise.all([...inFlight, dispatching, maintaining]);
       log.info("worker stopped");
     },
   };

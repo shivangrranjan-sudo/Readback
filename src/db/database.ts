@@ -32,8 +32,17 @@ export interface Database extends Queryable {
 // precision loss beyond 2^53. Our values never get near that, so parse them.
 pg.types.setTypeParser(pg.types.builtins.INT8, (v) => Number(v));
 
-export function createPgDatabase(connectionString: string, maxConnections = 10): Database {
+export function createPgDatabase(
+  connectionString: string,
+  maxConnections = 10,
+  onIdleError: (err: Error) => void = (err) => console.error("postgres idle client error:", err.message),
+): Database {
   const pool = new pg.Pool({ connectionString, max: maxConnections });
+  // An idle pooled connection can die at any time (server restart, network
+  // drop). pg reports that as an 'error' event on the pool; with no listener
+  // Node treats it as uncaught and kills the process. The pool discards the
+  // broken client itself, so logging is all that's needed.
+  pool.on("error", onIdleError);
   return {
     async query<T>(sql: string, params?: unknown[]) {
       const r = await pool.query(sql, params);
@@ -101,10 +110,10 @@ export async function createPgliteDatabase(dataDir?: string): Promise<Database> 
  * DATABASE_URL may be a postgres:// URL, or "pglite:<dir>" / "pglite:memory"
  * for the embedded development database.
  */
-export async function createDatabase(url: string): Promise<Database> {
+export async function createDatabase(url: string, onIdleError?: (err: Error) => void): Promise<Database> {
   if (url.startsWith("pglite:")) {
     const target = url.slice("pglite:".length);
     return createPgliteDatabase(target === "memory" || target === "" ? undefined : target);
   }
-  return createPgDatabase(url);
+  return createPgDatabase(url, undefined, onIdleError);
 }

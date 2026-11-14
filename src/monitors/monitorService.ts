@@ -25,8 +25,12 @@ import {
 } from "./monitorInput.ts";
 import type { SetupStepPublic, SetupStepRuntime, SetupStepSecret } from "../monitoring/setupStep.ts";
 
+// Encryption purposes are bound into every stored ciphertext as associated data,
+// so they are permanent format identifiers (they predate the Readback name).
+// Changing one makes every secret already stored with it undecryptable.
 export const AUTH_PURPOSE = "contractpulse:monitor-auth";
 export const SETUP_PURPOSE = "contractpulse:monitor-setup-step";
+const DNS_PRECHECK_TIMEOUT_MS = 3000;
 
 export interface Monitor {
   id: number;
@@ -183,7 +187,15 @@ export async function checkDestination(ctx: AppContext, rawUrl: string): Promise
   const host = url.hostname.replace(/^\[|\]$/g, "");
   if (!isAllowListed(ctx.policy, host, port) && !/^[\d.]+$|:/.test(host)) {
     try {
-      const addrs = await dns.lookup(host, { all: true });
+      // Bounded: a hanging resolver must not hang the API request. A timeout
+      // is treated like any DNS failure (connect-time enforcement still applies).
+      let timer: NodeJS.Timeout | undefined;
+      const addrs = await Promise.race([
+        dns.lookup(host, { all: true }),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("DNS lookup timed out")), DNS_PRECHECK_TIMEOUT_MS);
+        }),
+      ]).finally(() => clearTimeout(timer));
       for (const a of addrs) {
         const reason = blockedAddressReason(a.address);
         if (reason) throw new BlockedDestinationError(`Destination not allowed: ${host} resolves to ${reason}`);
@@ -196,7 +208,7 @@ export async function checkDestination(ctx: AppContext, rawUrl: string): Promise
   return url.toString();
 }
 
-async function validateOpenapiTarget(db: Queryable, target: NonNullable<MonitorCreate["openapi"]>): Promise<void> {
+export async function validateOpenapiTarget(db: Queryable, target: NonNullable<MonitorCreate["openapi"]>): Promise<void> {
   const r = await db.query<{ document: Record<string, unknown> }>("SELECT document FROM openapi_specs WHERE id = $1", [target.specId]);
   if (!r.rows[0]) throw badRequest(`OpenAPI spec ${target.specId} does not exist`);
   if (!findOperation(r.rows[0].document, target.method, target.path)) {
@@ -204,7 +216,7 @@ async function validateOpenapiTarget(db: Queryable, target: NonNullable<MonitorC
   }
 }
 
-function prepareHeaders(headers: Record<string, string>, isJsonBody: boolean): Record<string, string> {
+export function prepareHeaders(headers: Record<string, string>, isJsonBody: boolean): Record<string, string> {
   const out = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
   if (isJsonBody && !out["content-type"]) out["content-type"] = "application/json";
   return out;
@@ -285,7 +297,13 @@ export async function updateMonitor(ctx: AppContext, id: number, patch: MonitorP
   if (patch.method !== undefined) set("method", patch.method);
   if (patch.body !== undefined || patch.headers !== undefined) {
     const current = await getMonitor(ctx.db, id);
-    let body: ReturnType<typeof serialiseBody> = { body: current.requestBody, isJson: false };
+    // When only the headers change, the stored body keeps its nature: if it
+    // was sent as JSON before (content-type added automatically at creation),
+    // it must still be sent as JSON afterwards.
+    let body: ReturnType<typeof serialiseBody> = {
+      body: current.requestBody,
+      isJson: current.requestBody !== null && /^application\/json\b/i.test(current.headers["content-type"] ?? ""),
+    };
     if (patch.body !== undefined) {
       try {
         body = serialiseBody(patch.body);
@@ -317,7 +335,16 @@ export async function updateMonitor(ctx: AppContext, id: number, patch: MonitorP
     set("setup_secret_encrypted", setup?.encrypted ?? null);
   }
   if (patch.baselineSamples !== undefined) set("baseline_samples", patch.baselineSamples);
-  if (patch.intervalSeconds !== undefined) set("interval_seconds", patch.intervalSeconds);
+  if (patch.intervalSeconds !== undefined) {
+    set("interval_seconds", patch.intervalSeconds);
+    // Take effect now rather than after the old interval runs out: the next
+    // run is never later than one new interval from now. (Skipped when the
+    // monitor is being re-enabled, which already makes it due immediately.)
+    if (patch.enabled !== true) {
+      params.push(patch.intervalSeconds);
+      sets.push(`next_run_at = LEAST(next_run_at, now() + make_interval(secs => $${params.length}::int))`);
+    }
+  }
   if (patch.timeoutMs !== undefined) set("timeout_ms", patch.timeoutMs);
   if (patch.followRedirects !== undefined) set("follow_redirects", patch.followRedirects);
   if (patch.maxRetries !== undefined) set("max_retries", patch.maxRetries);

@@ -5,7 +5,7 @@
  * latencies, JSON *paths*, schema-change kinds and check ids. Never response
  * bodies or values, never headers, never credentials, never URL query
  * strings. Error messages are only passed through for failure kinds whose
- * messages ContractPulse generates without echoing response content; for
+ * messages Readback generates without echoing response content; for
  * the others a summary is rebuilt from structured fields.
  *
  * Every element carries the id of the check it came from, so the model can
@@ -46,6 +46,8 @@ export interface IncidentEvidence {
 }
 
 const MAX_CHECKS = 20;
+/** Of those, how many come from the start of the incident; the rest are the most recent. */
+const OPENING_CHECKS = 5;
 
 interface CheckRow {
   id: number;
@@ -134,12 +136,21 @@ export async function buildIncidentEvidence(db: Queryable, incidentId: number): 
     [incidentId],
   );
 
-  const checks = await db.query<CheckRow>(
-    `SELECT ${CHECK_COLUMNS} FROM checks
-      WHERE monitor_id = $1 AND id >= COALESCE($2::bigint, 0) AND ($3::bigint IS NULL OR id <= $3)
-      ORDER BY id LIMIT ${MAX_CHECKS}`,
-    [i.monitor_id, i.first_check_id, i.resolving_check_id],
+  // A long incident has far more checks than we can send. The informative
+  // ones are at the two ends: how it started, and what is happening now (or
+  // how it ended). Take the first few and the most recent, without overlap.
+  const range = `monitor_id = $1 AND id >= COALESCE($2::bigint, 0) AND ($3::bigint IS NULL OR id <= $3)`;
+  const rangeParams = [i.monitor_id, i.first_check_id, i.resolving_check_id];
+  const firstChecks = await db.query<CheckRow>(
+    `SELECT ${CHECK_COLUMNS} FROM checks WHERE ${range} ORDER BY id LIMIT ${OPENING_CHECKS}`,
+    rangeParams,
   );
+  const lastOpeningId = firstChecks.rows.at(-1)?.id ?? 0;
+  const latestChecks = await db.query<CheckRow>(
+    `SELECT ${CHECK_COLUMNS} FROM checks WHERE ${range} AND id > $4 ORDER BY id DESC LIMIT ${MAX_CHECKS - OPENING_CHECKS}`,
+    [...rangeParams, lastOpeningId],
+  );
+  const checks = { rows: [...firstChecks.rows, ...latestChecks.rows.reverse()] };
   const before = i.first_check_id
     ? await db.query<CheckRow>(
         `SELECT ${CHECK_COLUMNS} FROM checks WHERE monitor_id = $1 AND id < $2 AND status = 'passed' ORDER BY id DESC LIMIT 1`,

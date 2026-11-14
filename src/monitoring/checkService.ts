@@ -26,8 +26,16 @@ export type CheckTrigger = "manual" | "scheduled";
 
 const LATENCY_WINDOW = 100;
 
-/** Lease long enough to cover every retry plus slack; a crashed worker's lease simply expires. */
-const leaseSecondsSql = "(timeout_ms * (max_retries + 1)) / 1000.0 + 60";
+/**
+ * How long a check may hold its monitor, as SQL over a monitors row. It must
+ * cover the worst case or a second worker could start the same check:
+ *   every attempt (max_retries + 1), plus the setup/login request (one more
+ *   timeout), plus the backoff sleeps between attempts (at most 4s each),
+ *   plus slack for database work. A crashed worker's lease simply expires.
+ * `alias` is the table alias including the dot, e.g. "m.".
+ */
+export const leaseSecondsSql = (alias = "") =>
+  `(${alias}timeout_ms * (${alias}max_retries + 2)) / 1000.0 + ${alias}max_retries * 4 + 60`;
 
 /**
  * Lease for a manual check. A manual check also counts as the monitor's
@@ -36,7 +44,7 @@ const leaseSecondsSql = "(timeout_ms * (max_retries + 1)) / 1000.0 + 60";
  */
 export async function acquireLease(db: Queryable, monitorId: number): Promise<boolean> {
   const r = await db.query(
-    `UPDATE monitors SET lease_expires_at = now() + make_interval(secs => ${leaseSecondsSql}),
+    `UPDATE monitors SET lease_expires_at = now() + make_interval(secs => ${leaseSecondsSql()}),
             next_run_at = now() + make_interval(secs => interval_seconds)
       WHERE id = $1 AND (lease_expires_at IS NULL OR lease_expires_at < now())`,
     [monitorId],
