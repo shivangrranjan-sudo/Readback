@@ -9,5 +9,5 @@ app.listen(port, host, () => {
   console.log(`Demo API listening on http://${host}:${port}`);
   console.log(`  GET  /users/42              the monitored endpoint`);
   console.log(`  POST /__control/scenario    {"scenario":"missing_field"} to break it`);
-  console.log(`  GET  /webhooks              alerts received from ContractPulse`);
+  console.log(`  GET  /webhooks              alerts received from Readback`);
 });

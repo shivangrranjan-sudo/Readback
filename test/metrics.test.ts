@@ -43,11 +43,11 @@ describe("/metrics endpoint", () => {
     assert.equal(res.status, 200);
     assert.match(res.headers.get("content-type") ?? "", /text\/plain/);
     const text = await res.text();
-    assert.match(text, /contractpulse_monitors\{state="enabled"\} 1/);
-    assert.match(text, /contractpulse_open_incidents 1/);
-    assert.match(text, /contractpulse_checks_total\{failure_kind="http_error",status="failed",trigger="manual"\} \d+/);
-    assert.match(text, /contractpulse_check_duration_seconds_count\{trigger="manual"\} \d+/);
-    assert.match(text, /contractpulse_scheduler_lag_seconds \d/);
-    assert.match(text, /contractpulse_http_requests_total\{method="POST",status="2xx"\} \d+/);
+    assert.match(text, /readback_monitors\{state="enabled"\} 1/);
+    assert.match(text, /readback_open_incidents 1/);
+    assert.match(text, /readback_checks_total\{failure_kind="http_error",status="failed",trigger="manual"\} \d+/);
+    assert.match(text, /readback_check_duration_seconds_count\{trigger="manual"\} \d+/);
+    assert.match(text, /readback_scheduler_lag_seconds \d/);
+    assert.match(text, /readback_http_requests_total\{method="POST",status="2xx"\} \d+/);
   });
 });

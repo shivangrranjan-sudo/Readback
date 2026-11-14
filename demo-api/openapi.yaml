@@ -1,8 +1,8 @@
 openapi: 3.0.3
 info:
-  title: ContractPulse Demo Users API
+  title: Readback Demo Users API
   version: 1.0.0
-  description: Contract for the controllable demo API used to showcase ContractPulse.
+  description: Contract for the controllable demo API used to showcase Readback.
 paths:
   /users/{id}:
     get:

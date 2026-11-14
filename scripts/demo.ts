@@ -1,5 +1,5 @@
 /**
- * Scripted end-to-end demo against a running ContractPulse + demo API.
+ * Scripted end-to-end demo against a running Readback + demo API.
  *
  *   npm run demo-api        (terminal 1)
  *   npm run dev             (terminal 2)
@@ -15,9 +15,9 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-const API = process.env.CONTRACTPULSE_URL ?? "http://127.0.0.1:3000";
+const API = process.env.READBACK_URL ?? "http://127.0.0.1:3000";
 const DEMO = process.env.DEMO_API_URL ?? "http://127.0.0.1:4000";
-// URL that ContractPulse uses to reach the demo API (differs inside Docker).
+// URL that Readback uses to reach the demo API (differs inside Docker).
 const DEMO_FROM_API = process.env.DEMO_API_INTERNAL_URL ?? DEMO;
 const TOKEN = process.env.API_TOKEN;
 if (!TOKEN) {

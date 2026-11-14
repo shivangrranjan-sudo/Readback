@@ -1,6 +1,6 @@
 openapi: 3.0.3
 info:
-  title: ContractPulse Demo Users API
+  title: Readback Demo Users API
   version: 2.0.0
   description: v2 of the demo contract, used to demonstrate spec comparison (contains breaking changes).
 paths:

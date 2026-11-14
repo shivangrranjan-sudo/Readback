@@ -3,13 +3,13 @@
  *
  * A deliberately misbehaving service used for demos and deterministic
  * integration tests. Its behaviour is switched at runtime through
- * POST /__control/scenario, so a reviewer can watch ContractPulse detect each
+ * POST /__control/scenario, so a reviewer can watch Readback detect each
  * kind of regression and then recover when the scenario is reset.
  *
  * It also includes a tiny webhook receiver (/webhooks) so alert delivery can be
  * demonstrated without any third-party service.
  *
- * This is a test fixture: it is NOT part of ContractPulse's security boundary
+ * This is a test fixture: it is NOT part of Readback's security boundary
  * and should only ever listen on localhost / an internal Docker network.
  */
 import { randomBytes } from "node:crypto";
@@ -149,9 +149,9 @@ export function createDemoApp(opts: { slowMs?: number; timeoutMs?: number } = {}
     webhooks.unshift({
       receivedAt: new Date().toISOString(),
       headers: {
-        event: req.get("x-contractpulse-event"),
-        delivery: req.get("x-contractpulse-delivery"),
-        signature: req.get("x-contractpulse-signature"),
+        event: req.get("x-readback-event"),
+        delivery: req.get("x-readback-delivery"),
+        signature: req.get("x-readback-signature"),
       },
       body: req.body,
     });

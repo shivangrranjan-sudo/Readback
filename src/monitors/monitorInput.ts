@@ -21,7 +21,7 @@ export const headersSchema = z
     for (const [name, value] of entries) {
       const lower = name.toLowerCase();
       if (!HEADER_NAME.test(name)) ctx.addIssue({ code: "custom", message: `Invalid header name "${name}"`, path: [name] });
-      else if (RESERVED_HEADERS.has(lower)) ctx.addIssue({ code: "custom", message: `Header "${name}" is managed by ContractPulse and cannot be set`, path: [name] });
+      else if (RESERVED_HEADERS.has(lower)) ctx.addIssue({ code: "custom", message: `Header "${name}" is managed by Readback and cannot be set`, path: [name] });
       else if (isSensitiveHeaderName(lower)) {
         ctx.addIssue({
           code: "custom",

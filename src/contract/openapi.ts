@@ -83,7 +83,7 @@ export function parseOpenApiDocument(input: string | AnyObject): ParsedSpec {
   const version = doc.openapi;
   if (typeof version !== "string" || !/^3\.[01]\.\d+$/.test(version)) {
     throw new SpecError(
-      `Unsupported OpenAPI version ${preview(version)}: ContractPulse supports OpenAPI 3.0.x and 3.1.x (Swagger 2.0 is not supported)`,
+      `Unsupported OpenAPI version ${preview(version)}: Readback supports OpenAPI 3.0.x and 3.1.x (Swagger 2.0 is not supported)`,
     );
   }
   if (!isPlainObject(doc.paths)) throw new SpecError("Specification has no 'paths' object");
@@ -226,7 +226,7 @@ function rewriteRefs(node: unknown, base: string): unknown {
 
 // --------------------------------------------------------------- validation
 
-const SPEC_ID = "urn:contractpulse:openapi";
+const SPEC_ID = "urn:readback:openapi";
 
 function createAjv(openapiVersion: string): Ajv {
   const opts = { strict: false, allErrors: true, validateSchema: false, logger: false as const };

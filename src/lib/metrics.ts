@@ -85,9 +85,9 @@ const SECONDS = [0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30];
 
 /** Process-wide metric instances. */
 export const metrics = {
-  checksTotal: new Counter("contractpulse_checks_total", "Checks executed by this process, by result"),
-  checkDuration: new Histogram("contractpulse_check_duration_seconds", "End-to-end check execution time (request, validation, persistence)", SECONDS),
-  webhookDeliveries: new Counter("contractpulse_webhook_deliveries_total", "Webhook delivery attempts by outcome"),
-  httpRequests: new Counter("contractpulse_http_requests_total", "API requests served, by method and status class"),
-  httpDuration: new Histogram("contractpulse_http_request_duration_seconds", "API request latency", [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5]),
+  checksTotal: new Counter("readback_checks_total", "Checks executed by this process, by result"),
+  checkDuration: new Histogram("readback_check_duration_seconds", "End-to-end check execution time (request, validation, persistence)", SECONDS),
+  webhookDeliveries: new Counter("readback_webhook_deliveries_total", "Webhook delivery attempts by outcome"),
+  httpRequests: new Counter("readback_http_requests_total", "API requests served, by method and status class"),
+  httpDuration: new Histogram("readback_http_request_duration_seconds", "API request latency", [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5]),
 };

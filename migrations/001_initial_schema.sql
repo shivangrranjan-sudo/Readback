@@ -1,4 +1,4 @@
--- ContractPulse initial schema.
+-- Readback initial schema.
 -- Conventions: bigint identity PKs, timestamptz everywhere, CHECK constraints
 -- for enumerations (simpler to evolve than Postgres ENUM types), jsonb for
 -- structured evidence that we read back whole but rarely query into.

@@ -1,5 +1,5 @@
 {
-  "name": "contractpulse",
+  "name": "readback",
   "version": "1.0.0",
   "description": "API contract monitoring and schema-regression detection",
   "scripts": {

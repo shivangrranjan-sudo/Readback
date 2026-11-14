@@ -1,5 +1,5 @@
 /**
- * End-to-end tests over real HTTP: ContractPulse API + PGlite (real Postgres)
+ * End-to-end tests over real HTTP: Readback API + PGlite (real Postgres)
  * + the controllable demo API. These follow the same story as the product
  * demo: healthy → break the API → incident + alert → fix → resolved.
  */

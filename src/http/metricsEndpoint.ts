@@ -22,20 +22,20 @@ export async function renderMetrics(ctx: AppContext): Promise<string> {
   const outboxBy = (s: string) => outbox.rows.find((r) => r.status === s)?.n ?? 0;
 
   return [
-    gauge("contractpulse_monitors", "Configured monitors by state", [
+    gauge("readback_monitors", "Configured monitors by state", [
       { labels: { state: "enabled" }, value: byEnabled(true) },
       { labels: { state: "disabled" }, value: byEnabled(false) },
     ]),
-    gauge("contractpulse_open_incidents", "Currently open incidents", [{ value: incidents.rows[0]?.n ?? 0 }]),
-    gauge("contractpulse_scheduler_lag_seconds", "Seconds the most overdue due monitor has been waiting (0 when none)", [
+    gauge("readback_open_incidents", "Currently open incidents", [{ value: incidents.rows[0]?.n ?? 0 }]),
+    gauge("readback_scheduler_lag_seconds", "Seconds the most overdue due monitor has been waiting (0 when none)", [
       { value: Math.max(0, lag.rows[0]?.lag ?? 0) },
     ]),
-    gauge("contractpulse_notifications", "Outbox notifications by status", [
+    gauge("readback_notifications", "Outbox notifications by status", [
       { labels: { status: "pending" }, value: outboxBy("pending") },
       { labels: { status: "delivered" }, value: outboxBy("delivered") },
       { labels: { status: "failed" }, value: outboxBy("failed") },
     ]),
-    gauge("contractpulse_oldest_pending_notification_seconds", "Age of the oldest undelivered notification", [
+    gauge("readback_oldest_pending_notification_seconds", "Age of the oldest undelivered notification", [
       { value: oldestPending.rows[0]?.age ?? 0 },
     ]),
     metrics.checksTotal.render(),

@@ -1,6 +1,6 @@
 /**
  * Compare two versions of an OpenAPI document and classify every change by
- * its impact on API *clients* — the perspective ContractPulse monitors from.
+ * its impact on API *clients* — the perspective Readback monitors from.
  *
  * Responses (what clients receive) — "be careful what you start sending":
  *   breaking  operation removed; documented 2xx status or media type removed;

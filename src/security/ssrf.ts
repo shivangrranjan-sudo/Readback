@@ -1,7 +1,7 @@
 /**
  * Server-side request forgery (SSRF) policy.
  *
- * ContractPulse fetches URLs supplied by users, so a malicious user could point
+ * Readback fetches URLs supplied by users, so a malicious user could point
  * a monitor at internal services (http://localhost:5432, the cloud metadata
  * endpoint at 169.254.169.254, a Redis on 10.0.0.5, ...). The defence has
  * several layers:

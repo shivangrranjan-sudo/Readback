@@ -37,15 +37,15 @@ jobs:
       postgres:
         image: postgres:17-alpine
         env:
-          POSTGRES_USER: contractpulse
-          POSTGRES_PASSWORD: contractpulse
-          POSTGRES_DB: contractpulse
+          POSTGRES_USER: readback
+          POSTGRES_PASSWORD: readback
+          POSTGRES_DB: readback
         ports: ["5432:5432"]
         options: >-
-          --health-cmd "pg_isready -U contractpulse"
+          --health-cmd "pg_isready -U readback"
           --health-interval 5s --health-timeout 3s --health-retries 20
     env:
-      DATABASE_URL: postgres://contractpulse:contractpulse@localhost:5432/contractpulse
+      DATABASE_URL: postgres://readback:readback@localhost:5432/readback
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -101,4 +101,4 @@ jobs:
     needs: test
     steps:
       - uses: actions/checkout@v4
-      - run: docker build -t contractpulse:ci .
+      - run: docker build -t readback:ci .

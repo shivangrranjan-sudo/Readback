@@ -20,7 +20,7 @@ const listen = (app: { listen: (port: number, host: string, cb: () => void) => S
     });
   });
 
-/** A complete, isolated ContractPulse stack: in-memory Postgres, API server and demo API. */
+/** A complete, isolated Readback stack: in-memory Postgres, API server and demo API. */
 export async function startStack() {
   const demo = createDemoApp({ slowMs: 600, timeoutMs: 5000 });
   const demoServer = await listen(demo.app);

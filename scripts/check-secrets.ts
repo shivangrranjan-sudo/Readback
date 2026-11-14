@@ -17,7 +17,7 @@ const PATTERNS: [string, RegExp][] = [
   ["LLM provider API key", /\bsk-(?:ant-)?[A-Za-z0-9_-]{32,}\b/],
   ["Google API key", /\bAIza[0-9A-Za-z_-]{35}\b/],
   ["Private key", /-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/],
-  ["Postgres URL with password", /postgres(?:ql)?:\/\/[^:\s/]+:(?!\$\{|password|contractpulse@)[^@\s]{6,}@/],
+  ["Postgres URL with password", /postgres(?:ql)?:\/\/[^:\s/]+:(?!\$\{|password|readback@)[^@\s]{6,}@/],
   ["Encryption key assignment", /CREDENTIALS_ENCRYPTION_KEYS=\w+:[A-Za-z0-9+/]{43}=/],
 ];
 
@@ -27,7 +27,7 @@ const files = all ? git("ls-files") : git("diff", "--cached", "--name-only", "--
 
 const findings: string[] = [];
 for (const file of files) {
-  if (/(^|\/)\.env(\.|$)/.test(file) && !file.endsWith(".env.example")) {
+  if (/(^|\/)\.env(\.|$)/.test(file) && !file.endsWith(".example")) {
     findings.push(`${file}: .env files must never be committed`);
     continue;
   }

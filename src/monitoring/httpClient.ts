@@ -58,7 +58,7 @@ export interface HttpResponse {
   ttfbMs: number;
 }
 
-const USER_AGENT = "ContractPulse/1.0 (API contract monitor)";
+const USER_AGENT = "Readback/1.0 (API contract monitor)";
 /** Headers that must not survive a redirect to a different origin. */
 const CREDENTIAL_HEADERS = ["authorization", "proxy-authorization", "cookie"];
 
