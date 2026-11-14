@@ -10,6 +10,9 @@
  *       Call a running API once and validate the live response against the
  *       spec (plus optional status expectation).
  *
+ *   readback lock add|pull|verify|update|remove   and   readback types
+ *       The contract lockfile and the types generated from it (see lock.ts).
+ *
  * Exit codes: 0 = contract holds, 1 = contract broken, 2 = usage or I/O error.
  *
  * The logic lives here as a pure function of (argv, io) so it can be tested
@@ -31,6 +34,7 @@ import {
   withBodyContentType,
   type CliIo,
 } from "./common.ts";
+import { lockCommand, LOCK_USAGE, typesCommand, TYPES_USAGE } from "./lock.ts";
 
 export { EXIT_CONTRACT_BROKEN, EXIT_OK, EXIT_USAGE, type CliIo };
 
@@ -196,8 +200,14 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
   try {
     if (command === "diff") return diffCommand(rest, io);
     if (command === "check") return await checkCommand(rest, io);
+    if (command === "lock") return await lockCommand(rest, io);
+    if (command === "types") return typesCommand(rest, io);
     if (!command || command === "help" || command === "--help" || command === "-h") {
       io.out(`${USAGE}
+
+${LOCK_USAGE}
+
+${TYPES_USAGE}
 
 ${EXIT_CODES}`);
       return command ? EXIT_OK : EXIT_USAGE;

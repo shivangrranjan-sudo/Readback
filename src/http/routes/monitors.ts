@@ -2,6 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import type { AppContext } from "../../context.ts";
 import { acceptDrift, getCurrentBaseline, getDrift, listBaselines, listDrifts, resetBaseline } from "../../drift/baselineService.ts";
+import { listContracts } from "../../drift/contracts.ts";
 import { badRequest } from "../../lib/errors.ts";
 import { dashboardSummary, fleetTimeline, getCheck, latencyOverview, listChecks } from "../../monitoring/checkQueries.ts";
 import { executeMonitorCheck } from "../../monitoring/checkService.ts";
@@ -173,6 +174,10 @@ export function monitorRoutes(ctx: AppContext): Router {
     res.json(await acceptDrift(ctx, parseId(req.params.driftId, "drift id")));
   });
 
+  // Learned response shapes for the contract lockfile (`readback lock pull`). No secrets.
+  r.get("/contracts", async (_req, res) => {
+    res.json({ contracts: await listContracts(ctx.db) });
+  });
 
   return r;
 }

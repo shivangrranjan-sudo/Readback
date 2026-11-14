@@ -127,6 +127,19 @@ function walk(base: SchemaNode, obs: SchemaNode, path: string, out: SchemaChange
   if (depth > MAX_DEPTH || obs.types.length === 0) return;
 
   const unexpected = obs.types.filter((t) => !base.types.includes(t));
+  // A field only ever seen as null has no known type yet (think `bio` on a user
+  // who never wrote one). Its first real value is information, not a break.
+  if (unexpected.length > 0 && base.types.length === 1 && base.types[0] === "null") {
+    out.push({
+      kind: "type_changed",
+      severity: "non_breaking",
+      path,
+      message: `${path}: previously only seen as null, now ${obs.types.join(" | ")}`,
+      expectedTypes: base.types,
+      actualTypes: obs.types,
+    });
+    return;
+  }
   if (unexpected.length > 0) {
     const onlyNull = unexpected.length === 1 && unexpected[0] === "null";
     out.push({
