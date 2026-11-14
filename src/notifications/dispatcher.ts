@@ -18,6 +18,7 @@ import { httpRequest, RequestError } from "../monitoring/httpClient.ts";
 import { decryptSecret } from "../security/secrets.ts";
 import { WEBHOOK_SECRET_PURPOSE } from "./channelService.ts";
 import { metrics } from "../lib/metrics.ts";
+import { formatDelivery, type ChannelKind, type NotificationPayload } from "./format.ts";
 
 export const MAX_ATTEMPTS = 8;
 const BASE_DELAY_S = 10;
@@ -41,6 +42,7 @@ interface ClaimedRow {
   payload: unknown;
   attempts: number;
   url: string;
+  kind: ChannelKind;
   secret_encrypted: string;
 }
 
@@ -57,7 +59,7 @@ export async function dispatchDueNotifications(ctx: AppContext, batchSize = 10):
      UPDATE notifications n SET lease_expires_at = now() + interval '60 seconds'
        FROM due, notification_channels c
       WHERE n.id = due.id AND c.id = n.channel_id
-     RETURNING n.id, n.event, n.payload, n.attempts, c.url, c.secret_encrypted`,
+     RETURNING n.id, n.event, n.payload, n.attempts, c.url, c.kind, c.secret_encrypted`,
     [batchSize],
   );
   await Promise.all(claimed.rows.map((row) => deliver(ctx, row)));
@@ -66,7 +68,7 @@ export async function dispatchDueNotifications(ctx: AppContext, batchSize = 10):
 
 async function deliver(ctx: AppContext, row: ClaimedRow): Promise<void> {
   const attempt = row.attempts + 1;
-  const body = JSON.stringify({ ...(row.payload as object), deliveryId: row.id, sentAt: new Date().toISOString() });
+  const body = formatDelivery(row.kind, row.payload as NotificationPayload, { deliveryId: row.id, sentAt: new Date().toISOString() });
   const started = Date.now();
   let httpStatus: number | null = null;
   let error: string | null = null;
@@ -79,9 +81,9 @@ async function deliver(ctx: AppContext, row: ClaimedRow): Promise<void> {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        "x-contractpulse-event": row.event,
-        "x-contractpulse-delivery": String(row.id),
-        "x-contractpulse-signature": signPayload(secret, ts, body),
+        "x-readback-event": row.event,
+        "x-readback-delivery": String(row.id),
+        "x-readback-signature": signPayload(secret, ts, body),
       },
       body,
       timeoutMs: DELIVERY_TIMEOUT_MS,

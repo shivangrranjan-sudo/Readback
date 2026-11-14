@@ -3,13 +3,15 @@ import type { AppContext } from "../context.ts";
 import { notFound } from "../lib/errors.ts";
 import { checkDestination } from "../monitors/monitorService.ts";
 import { encryptSecret } from "../security/secrets.ts";
+import type { ChannelKind } from "./format.ts";
 
+// A permanent format identifier bound into stored ciphertexts (see AUTH_PURPOSE); never rename it.
 export const WEBHOOK_SECRET_PURPOSE = "contractpulse:webhook-signing-secret";
 
 export interface Channel {
   id: number;
   name: string;
-  kind: "webhook";
+  kind: ChannelKind;
   url: string;
   enabled: boolean;
   createdAt: Date;
@@ -18,7 +20,7 @@ export interface Channel {
 interface ChannelRow {
   id: number;
   name: string;
-  kind: "webhook";
+  kind: ChannelKind;
   url: string;
   enabled: boolean;
   created_at: Date;
@@ -39,14 +41,14 @@ const mapChannel = (r: ChannelRow): Channel => ({
  */
 export async function createChannel(
   ctx: AppContext,
-  input: { name: string; url: string; enabled?: boolean },
+  input: { name: string; url: string; kind?: ChannelKind; enabled?: boolean },
 ): Promise<{ channel: Channel; signingSecret: string }> {
   const url = await checkDestination(ctx, input.url);
   const signingSecret = `whsec_${randomBytes(24).toString("base64url")}`;
   const r = await ctx.db.query<ChannelRow>(
     `INSERT INTO notification_channels (name, kind, url, secret_encrypted, enabled)
-     VALUES ($1, 'webhook', $2, $3, $4) RETURNING id, name, kind, url, enabled, created_at`,
-    [input.name, url, encryptSecret(ctx.keyRing, signingSecret, WEBHOOK_SECRET_PURPOSE), input.enabled ?? true],
+     VALUES ($1, $5, $2, $3, $4) RETURNING id, name, kind, url, enabled, created_at`,
+    [input.name, url, encryptSecret(ctx.keyRing, signingSecret, WEBHOOK_SECRET_PURPOSE), input.enabled ?? true, input.kind ?? "webhook"],
   );
   return { channel: mapChannel(r.rows[0]!), signingSecret };
 }

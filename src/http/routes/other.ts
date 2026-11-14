@@ -14,6 +14,7 @@ import {
 } from "../../notifications/channelService.ts";
 import { compareSpecs, createSpec, deleteSpec, getSpec, listSpecs, migrateMonitors } from "../../specs/specService.ts";
 import { createWindow, deleteWindow, endWindow, listWindows, windowCreateSchema } from "../../maintenance/windows.ts";
+import { CHANNEL_KINDS } from "../../notifications/format.ts";
 import { optionalInt, parseBody, parseId } from "../validation.ts";
 
 export function specRoutes(ctx: AppContext): Router {
@@ -84,6 +85,7 @@ export function notificationRoutes(ctx: AppContext): Router {
   const createSchema = z.object({
     name: z.string().trim().min(1).max(200),
     url: z.string().trim().min(1).max(2048),
+    kind: z.enum(CHANNEL_KINDS).optional(),
     enabled: z.boolean().optional(),
   }).strict();
 
@@ -93,7 +95,9 @@ export function notificationRoutes(ctx: AppContext): Router {
     res.status(201).json({
       channel,
       signingSecret,
-      note: "Store this signing secret now; it will not be shown again. Verify the X-ContractPulse-Signature header with it.",
+      note: channel.kind === "webhook"
+        ? "Store this signing secret now; it will not be shown again. Verify the X-Readback-Signature header with it."
+        : "Slack and Discord do not verify signatures; the secret is only needed for generic webhooks.",
     });
   });
   r.patch("/notification-channels/:id", async (req, res) => {
