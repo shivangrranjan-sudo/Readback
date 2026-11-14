@@ -14,7 +14,8 @@
     "demo": "node --env-file-if-exists=.env scripts/demo.ts",
     "check-secrets": "node scripts/check-secrets.ts --all",
     "prepare": "git config core.hooksPath .githooks || true",
-    "eval:ai": "node --env-file-if-exists=.env scripts/eval-ai.ts"
+    "eval:ai": "node --env-file-if-exists=.env scripts/eval-ai.ts",
+    "cli": "node src/cli.ts"
   },
   "keywords": [
     "api",
