@@ -26,6 +26,13 @@ check #2: FAILED  HTTP 200 in 3ms
 - **Manages the incident lifecycle.** Thresholded open, one incident per ongoing problem, category changes, recovery and history, with deduplication guaranteed by the database.
 - **Sends webhook alerts** for incident open/resolve. They are signed with HMAC, delivered through a transactional outbox, retried with backoff, and every attempt is logged.
 - **Schedules checks in the background** with per-monitor intervals, jitter, bounded retries and no overlapping runs. It scales to multiple workers using PostgreSQL `SKIP LOCKED`.
+- **Consumer-driven contracts.** A monitor can declare which fields its client reads. Those must be present, and changes elsewhere are informational rather than failures.
+- **Compares OpenAPI versions before you deploy.** Each change is classified as breaking, warning or info from the client's perspective, it shows which monitors would break, and it can migrate the safe ones.
+- **Checks APIs behind a login.** A setup step can log in, extract a token and call the endpoint with it; credentials are encrypted and tokens are never stored.
+- **Supports maintenance windows.** Planned work is recorded but doesn't open incidents, send alerts or count against uptime.
+- **Keeps long-term history cheaply.** Raw checks are retained for a configurable period, and hourly rollups (uptime, p50/p95 latency) are kept forever.
+- **Is observable itself** through a Prometheus `/metrics` endpoint (scheduler lag, outbox backlog, check results and durations).
+- **Optional AI incident analysis.** Summaries are structured and grounded in evidence: every fact cites check ids, unsupported claims are removed automatically, and "insufficient evidence" is an allowed answer. It is off by default, never sees response data, and comes with an evaluation harness.
 - **Takes security seriously:**
   - connect-time SSRF protection (resistant to DNS rebinding),
   - AES-256-GCM credential encryption with key rotation,
@@ -88,7 +95,7 @@ It also receives webhooks at `POST /webhooks` (view them at `GET /webhooks`), so
 
 ## Engineering decisions
 
-Full write-ups are in [docs/DECISIONS.md](docs/DECISIONS.md). In short:
+Full write-ups are in [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D16). In short:
 
 - **OpenAPI is the primary contract** because it states intent explicitly. Inferred schemas are a fallback for the many APIs without accurate specs.
 - **Inferred baselines learn, then freeze.**
@@ -105,15 +112,17 @@ More docs: [Architecture](docs/ARCHITECTURE.md) · [API reference](docs/API.md) 
 
 ## Not implemented (deliberately)
 
-The scope is kept tight: multi-tenancy/RBAC, integrations beyond signed webhooks, full JSONPath, Swagger 2.0, external `$ref`s, regex assertions (ReDoS risk), GraphQL/gRPC/WebSockets, APM/tracing and status pages are out of scope. Check-history retention is the next thing a production deployment would need.
+The scope is kept tight: multi-tenancy/RBAC, integrations beyond signed webhooks, full JSONPath, Swagger 2.0, external `$ref`s, regex assertions (ReDoS risk), GraphQL/gRPC/WebSockets, APM/tracing and status pages are out of scope. See [docs/ROADMAP.md](docs/ROADMAP.md) for what comes next.
 
 ## Project layout
 
 ```
 src/
-  contract/      assertions, property paths, OpenAPI validation, schema inference/diff
+  contract/      assertions, property paths, OpenAPI validation + version diff, schema inference/diff
   monitoring/    SSRF-safe HTTP client, check pipeline, latency baselines, check service
   drift/         versioned baselines and drift records
+  maintenance/   retention + rollups, maintenance windows
+  ai/            evidence builder, grounding validator, LLM analyzer
   incidents/     state machine + transactional application
   notifications/ outbox, channels, webhook dispatcher
   security/      SSRF policy, credential encryption
@@ -124,16 +133,18 @@ migrations/      SQL schema
 demo-api/        controllable fixture API + example OpenAPI spec
 web/             React dashboard (Vite)
 test/            unit, network, integration and PostgreSQL concurrency tests
-scripts/         demo walkthrough, secret scanner
+scripts/         demo walkthrough, secret scanner, AI evaluation harness
 ```
 
 ## Testing
 
 ```bash
-npm test                                   # 137 tests: unit, SSRF/network, end-to-end over HTTP (PGlite)
-TEST_DATABASE_URL=postgres://… npm test    # + concurrency tests on real PostgreSQL
+npm test                                   # 179 tests: unit, SSRF/network, end-to-end over HTTP (embedded Postgres)
+TEST_DATABASE_URL=postgres://… npm test    # the same suite on real PostgreSQL, + 3 concurrency tests (182)
+npm run eval:ai -- --fake                  # validate the AI evaluation harness (no API calls)
+npm run eval:ai -- --live                  # evaluate the real model (needs an API key; costs money)
 npm run typecheck
 npm run check-secrets
 ```
 
-CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs typecheck, tests and build. It also runs migrations, the concurrency tests and the full demo against PostgreSQL 17, plus gitleaks, the built-in secret scan, `npm audit` and a Docker build.
+CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs typecheck, tests and build. It also runs migrations, the full test suite and the demo against PostgreSQL 17, plus gitleaks, the built-in secret scan, `npm audit` and a Docker build.

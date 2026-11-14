@@ -35,17 +35,19 @@ flowchart LR
 
    | Stage | Failure kinds |
    |---|---|
+   | Setup step, if configured (e.g. login → token) | `setup_failed` |
    | Request (+ retries for transient errors) | `timeout`, `network_error`, `blocked`, `response_too_large`, `redirect_error` |
    | Status vs expected codes | `http_error` |
    | Content type | `unexpected_content_type` |
    | JSON parse | `invalid_json` |
    | OpenAPI validation | `contract_violation` |
    | User assertions | `assertion_failed` |
+   | Consumer contract (consumed fields present; others downgraded) | `contract_violation` |
    | Drift vs baseline (breaking only) | `schema_drift` |
    | Latency vs baseline | `latency_anomaly` → status **degraded** |
 
    Later stages still run where they can, so a stored check shows *all* contract issues, assertion results and schema changes, not just the first.
-5. **Persist.** One transaction does all of the following, starting with `SELECT … FOR UPDATE` on the monitor:
+5. **Persist.** If a maintenance window is active, the check is stored with `in_maintenance = true` and steps after the insert are skipped (incidents, streaks, baselines, drift). Otherwise one transaction does all of the following, starting with `SELECT … FOR UPDATE` on the monitor:
    - inserts the check,
    - feeds the learning baseline or records drift,
    - applies the incident transition and writes outbox rows,
@@ -70,6 +72,12 @@ flowchart LR
 | `src/incidents/transitions.ts` | Pure incident state machine |
 | `src/incidents/incidentService.ts` | Applies transitions in the DB; incident queries |
 | `src/notifications/*` | Outbox, channels, webhook dispatcher |
+| `src/contract/specDiff.ts` | OpenAPI version comparison, classified by client impact |
+| `src/monitoring/setupStep.ts` | Login-style setup request and value extraction |
+| `src/maintenance/retention.ts` | Hourly rollups, retention deletes, long-term history |
+| `src/maintenance/windows.ts` | Maintenance windows |
+| `src/ai/*` | Evidence builder, analysis schema, grounding validator, Anthropic analyzer, storage |
+| `src/lib/metrics.ts`, `src/http/metricsEndpoint.ts` | Prometheus metrics |
 | `src/security/ssrf.ts` | Address policy and DNS-lookup enforcement |
 | `src/security/secrets.ts` | AES-256-GCM key ring |
 | `src/worker/scheduler.ts` | Claim loop, concurrency limit, graceful shutdown |
@@ -91,7 +99,12 @@ erDiagram
   incidents ||--o{ notifications : outbox
   notification_channels ||--o{ notifications : "delivered to"
   notifications ||--o{ notification_attempts : log
+  monitors ||--o{ check_rollups : "hourly aggregates"
+  monitors ||--o{ maintenance_windows : "silenced by"
+  incidents ||--o{ incident_analyses : "AI (advisory)"
 ```
+
+The worker also runs **retention** hourly: it rolls up completed hours, then deletes raw checks older than the retention period whose hour is rolled up and that aren't incident evidence.
 
 Constraints that carry correctness guarantees:
 

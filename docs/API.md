@@ -31,6 +31,7 @@ Unauthenticated: `GET /health` (liveness) and `GET /ready` (database reachable).
 | GET | `/api/checks/:checkId` | Full check detail |
 | GET | `/api/monitors/:id/latency?points=` | Latency series + robust baseline + threshold |
 | POST | `/api/monitors/:id/latency/reset` | Start a new latency baseline window |
+| GET | `/api/monitors/:id/history?days=30&resolution=day\|hour` | Long-term uptime and latency from hourly rollups (kept beyond raw-check retention) |
 
 ### Create body
 
@@ -52,6 +53,8 @@ Only `name` and `url` are required. Defaults are shown.
   "driftDetection": true,
   "baselineSamples": 5,                  // healthy responses merged before the baseline freezes
   "schemaIgnorePaths": ["meta", "items[*].updatedAt"],
+  "consumedPaths": [],                   // consumer-driven contract: fields your client reads (see below)
+  "setupStep": null,                     // optional login step (see below)
   "intervalSeconds": 300,                // 10 – 86400
   "timeoutMs": 10000,                    // 100 – 60000
   "followRedirects": false,
@@ -89,6 +92,31 @@ Path syntax: `a.b`, `a[0].b`, `a[*].b` (every element), `$` (root). A wildcard a
 
 Each result reports `expected`, `actual`, `passed` and a message, e.g. `$.user.email: required property missing`.
 
+### Consumer-driven contracts (`consumedPaths`)
+
+List the response fields your client actually reads, e.g. `["id", "email", "items[*].price"]`. When the list is set:
+
+- Each consumed field **must be present**. A missing one fails the check as `contract_violation` (`$.email: field used by this consumer is missing`).
+- Schema drift and OpenAPI body violations that don't touch a consumed field are still recorded, but downgraded: drift becomes `non_breaking` with `outsideConsumerContract: true`, and contract issues get `severity: "info"`. They no longer fail the check. Status, content-type and header problems always count.
+
+### Setup step (`setupStep`): log in, then call
+
+```jsonc
+"setupStep": {
+  "url": "https://api.example.com/auth/login",
+  "method": "POST",                      // GET POST PUT PATCH
+  "headers": {},                         // non-secret only
+  "body": { "username": "svc", "password": "…" },   // secret: encrypted at rest, never returned
+  "auth": null,                          // optional auth for the setup call itself (secret)
+  "extract": [                           // 1–5 values injected into the monitored request
+    { "from": "body",   "path": "access_token", "toHeader": "Authorization", "prefix": "Bearer " },
+    { "from": "header", "name": "X-Session-Id", "toHeader": "X-Session-Id" }
+  ]
+}
+```
+
+The setup request runs before every check, through the same SSRF policy and limits. If it fails, the check fails with `setup_failed`. Extracted values are never stored or logged, and responses show `"secretsConfigured": true` in place of the body and auth.
+
 ### Check object
 
 ```jsonc
@@ -123,6 +151,32 @@ Each result reports `expected`, `actual`, `passed` and a message, e.g. `$.user.e
 | GET | `/api/specs` | List |
 | GET | `/api/specs/:id` | Spec, operations and document |
 | DELETE | `/api/specs/:id` | 409 if any monitor uses it |
+| GET | `/api/specs/:id/compare/:otherId` | Diff two stored versions → `{ diff, affectedMonitors }` |
+| POST | `/api/specs/:id/compare` | `{ document }`: diff against a candidate that hasn't been uploaded |
+| POST | `/api/specs/:id/migrate-monitors` | `{ toSpecId }`: move monitors to a new version → `{ moved, skipped }` |
+
+### Version comparison
+
+Changes are classified from the perspective of a **client** of the API:
+
+| Severity | Examples |
+|---|---|
+| `breaking` | operation removed; 2xx response or media type removed; required property removed; property became optional or nullable; a new type or enum value can now be returned; new required parameter; request body became required |
+| `warning` | optional property, response header or parameter removed; format or `oneOf`/`anyOf` changed (needs manual review) |
+| `info` | additions; types narrowed; enum values removed; optional → required |
+
+`affectedMonitors` lists, for each monitor bound to the old spec, the changes to *its* operation and whether that operation was removed. `migrate-monitors` skips monitors whose operation doesn't exist in the target, and reports them.
+
+## Maintenance windows
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/api/maintenance-windows?state=active\|upcoming\|past&monitorId=` | List |
+| POST | `/api/maintenance-windows` | `{ monitorId \| null, startsAt?, endsAt, reason? }`; `null` = all monitors; max 31 days |
+| POST | `/api/maintenance-windows/:id/end` | End now (an upcoming window is cancelled) |
+| DELETE | `/api/maintenance-windows/:id` | Delete |
+
+Checks keep running during a window and are stored with `inMaintenance: true`. They don't open, continue or resolve incidents, send alerts, change streak counters, feed latency or schema baselines, or count toward uptime.
 
 ## Incidents
 
@@ -130,6 +184,35 @@ Each result reports `expected`, `actual`, `passed` and a message, e.g. `$.user.e
 |---|---|---|
 | GET | `/api/incidents?status=open\|resolved&monitorId=&limit=` | List |
 | GET | `/api/incidents/:id` | `{ incident, events, evidence, notifications }` |
+| POST | `/api/incidents/:id/analysis[?force=true]` | AI analysis (if enabled); reused when evidence is unchanged |
+| GET | `/api/incidents/:id/analysis` | Latest stored analysis |
+
+### AI analysis (optional)
+
+Enabled with `AI_ANALYSIS_ENABLED=true` and an Anthropic API key; otherwise the endpoint returns `503 ai_disabled`. The response:
+
+```jsonc
+{ "analysis": {
+    "model": "claude-opus-5-5",
+    "analysis": {
+      "summary": "…",
+      "observedFacts": [{ "statement": "$.name is missing in check 41", "checkIds": [41] }],
+      "hypotheses": [{ "statement": "The field may have been renamed to fullName", "confidence": "medium", "supportingCheckIds": [41] }],
+      "suggestedNextSteps": ["…"],
+      "insufficientEvidence": false,
+      "insufficientEvidenceReason": ""
+    },
+    "grounding": { "grounded": true, "violations": [] } } }
+```
+
+Before an analysis is stored, any fact that cites an unknown check, or mentions a JSON path or HTTP status that isn't in the evidence, is removed and listed under `grounding.violations`. Provider failures and refusals return `502 ai_unavailable`.
+
+## Metrics
+
+`GET /metrics` returns Prometheus text format and requires the API token as a bearer credential. It exposes:
+
+- **Gauges:** `contractpulse_monitors{state}`, `contractpulse_open_incidents`, `contractpulse_scheduler_lag_seconds`, `contractpulse_notifications{status}` and `contractpulse_oldest_pending_notification_seconds`.
+- **Counters and histograms:** `contractpulse_checks_total{status,failure_kind,trigger}`, `contractpulse_check_duration_seconds`, `contractpulse_webhook_deliveries_total{outcome}`, `contractpulse_http_requests_total{method,status}` and `contractpulse_http_request_duration_seconds`.
 
 ## Notifications
 

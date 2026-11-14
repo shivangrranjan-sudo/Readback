@@ -1,23 +1,32 @@
 # Roadmap
 
-## Done (stages 1–6 of the brief)
+## Done
 
-- Assertion engine, OpenAPI validation, inferred-schema drift with a review workflow
-- Latency baselines, incident lifecycle, deduplicated webhook alerts
-- Postgres-backed scheduler and worker
-- SSRF protection, credential encryption, log redaction, secret scanning
-- Docker Compose, CI (PGlite + real PostgreSQL), React dashboard, demo API and scripted demo
+- **Core:** assertions, OpenAPI validation, inferred-schema drift with a review workflow, latency baselines, incidents, deduplicated webhook alerts, and a Postgres-backed scheduler.
+- **Security:** SSRF protection, credential encryption, log redaction and secret scanning.
+- **Tooling:** Docker Compose, CI (PGlite and real PostgreSQL), a React dashboard, the demo API and a scripted demo.
+- **Check retention** with hourly rollups and a long-term history API.
+- **Maintenance windows.**
+- **Prometheus `/metrics`.**
+- **Consumer-driven contracts** (`consumedPaths`).
+- **OpenAPI version comparison** with affected-monitor reports and migration.
+- **Setup steps** (log in, then call) with encrypted secrets.
+- **AI incident analysis:** structured, grounded, advisory, with an evaluation harness.
 
-## Next, in priority order
+## Next
 
-1. **Check retention and aggregation.** Delete raw checks after *N* days and keep hourly rollups (count, failures, p50/p95 latency). Partition `checks` by month if volume grows.
-2. **Breaking-change diff between two OpenAPI versions.** When a new spec version is uploaded, compare it with the old one to answer "which monitored operations does this change break?" before deploying.
-3. **Consumer-driven contracts.** Let a monitor declare only the fields *its* client actually reads. Drift outside those fields becomes informational, which cuts false positives sharply for large responses.
-4. **Multi-step checks.** For example, log in → take the token → call the endpoint. This covers APIs that need a short-lived token.
-5. **Maintenance windows / silencing.** Suppress alerts (but keep recording checks) during planned work.
-6. **Self-observability.** Expose a `/metrics` endpoint (check duration histogram, queue lag = `now() - min(next_run_at)` of due monitors, webhook failure rate).
-7. **AI incident summaries (stage 7).**
-   - **Input:** the incident timeline, failure kinds, schema changes and contract issues, each tagged with its check id. Never response bodies, headers or credentials, which the storage design already guarantees.
-   - **Output:** structured `{ facts[], hypotheses[], suggestedChecks[], insufficientEvidence }`, where every fact must cite check ids.
-   - **Evaluation:** an offline suite of seeded incidents from the demo scenarios with expected facts; score citation accuracy and penalise any claim that isn't backed by evidence.
-   - Incident state and contract validity stay fully deterministic.
+1. **Dashboard catch-up.** These features are API-only for now:
+   - a history chart from rollups,
+   - a maintenance window UI,
+   - a spec-comparison view,
+   - consumed-paths and setup-step fields in the monitor form,
+   - an AI analysis panel on the incident page.
+2. **Dashboard usability:**
+   - an assertion builder instead of raw JSON,
+   - "test this monitor" before saving,
+   - side-by-side schema diff,
+   - live updates (SSE),
+   - a demo control panel.
+3. **Browser tests** (Playwright) for the core dashboard flows.
+4. **Run the live AI eval** (`npm run eval:ai -- --live`) and tune the prompt against it.
+5. **Partition `checks` by month** if volume grows beyond what batched deletes handle comfortably.

@@ -82,6 +82,40 @@ Monitor checks use `node:http`/`https` directly. This is required for:
 
 The tests run against PGlite, which is real Postgres compiled to WASM, in-process. So they exercise real constraints, partial indexes, `SKIP LOCKED` and transactions without Docker. CI *also* runs migrations and the end-to-end demo against a real PostgreSQL 17 service container. PGlite is single-connection, so true parallel-writer races can't be reproduced in unit tests. That is one reason the dedup guarantee lives in a database constraint rather than only in application code.
 
+## D11. Retention: delete raw checks, keep hourly rollups
+
+Raw checks are kept for `CHECK_RETENTION_DAYS` (default 30). Each hour is rolled up (counts by status, latency sum/min/max/p50/p95) and the rollup is kept forever. Deletion only removes rows whose hour already has a rollup, so even late-arriving data is never lost. It also never removes checks that serve as incident evidence. Deletion runs in batches under an advisory lock.
+
+**Cost.** Exact percentiles can't be merged from aggregates. Daily p50/p95 are request-weighted means of the hourly values (avg and max are exact), and the history API documents this.
+
+## D12. Maintenance windows record but don't judge
+
+During a window, checks still run and are stored (`in_maintenance`), so you can see what the API did during the work. But they bypass incident evaluation, streak counters, baselines and uptime. The alternative, pausing monitors, loses that visibility and makes it easy to forget to resume. An incident that was already open stays open; it resolves on the first healthy check after the window ends.
+
+## D13. Consumer-driven contracts downgrade rather than hide
+
+A monitor's `consumedPaths` doesn't filter evidence. Changes outside the consumer's fields are still recorded, but as informational. That keeps the provider-wide picture available while making pass/fail reflect what this client actually depends on. Overlap is ancestor/descendant aware (removing `$.address` affects a consumer of `address.city`), and array indices are treated as wildcards.
+
+## D14. Spec diffs are judged from the client's side
+
+ContractPulse watches APIs from the consumer's point of view, so compatibility is asymmetric:
+- for **responses**, anything new that a client might receive is breaking (a new enum value, a newly nullable field, a widened type), while narrowing is safe;
+- for **requests**, a new required input is breaking.
+
+Constructs that can't be judged structurally (`oneOf`/`anyOf` changes, format changes) are warnings, never silently "safe". Recursive schemas are handled by tracking `$ref` pairs along the current path.
+
+## D15. Setup steps keep tokens out of storage
+
+The login step's body and credentials are encrypted with their own AES-GCM purpose. Extracted tokens exist only in memory for the duration of one check, and error messages name the path or header, never the value. Logging in on every check costs one extra request, but avoids a token cache, which would be a new secret store with its own invalidation problems.
+
+## D16. AI analysis is advisory, grounded and evaluated
+
+- **The LLM never decides anything.** Incident state and contract validity are computed deterministically. It is only asked to *explain* sanitised evidence.
+- **Data minimisation is enforced by the evidence builder, not the prompt.** The model receives structure only: kinds, statuses, latencies, paths and check ids.
+- **Output is structured and checked deterministically before storage.** Every fact must cite real check ids. Facts mentioning paths or HTTP statuses that aren't in the evidence are removed and recorded as violations. "Insufficient evidence" is a first-class, correct answer.
+- **Analyses are cached by evidence hash**, so repeated requests don't pay twice.
+- **Quality is measured, not assumed.** `npm run eval:ai` seeds incidents from the demo scenarios and scores grounding, citation accuracy, coverage of key facts, and whether the model admits insufficient evidence where the cause can't be known.
+
 ## D10. What is deliberately not implemented
 
 - **Multi-tenancy, users and RBAC.** A single bearer token protects the API.
@@ -90,4 +124,5 @@ The tests run against PGlite, which is real Postgres compiled to WASM, in-proces
 - **Swagger 2.0 and external `$ref`s.** Resolving the latter means fetching URLs, which is an SSRF risk.
 - **Regex assertions.** JavaScript regexes on untrusted input are a ReDoS risk.
 - **gRPC, GraphQL and WebSockets; APM and tracing; status pages; billing.**
-- **Data retention jobs.** Old checks accumulate. A time-based delete or partitioning would be the next step.
+- **Table partitioning.** Retention deletes in batches (D11). At much higher volume, monthly partitions of `checks` would make retention a cheap `DROP PARTITION`.
+- **Token caching for setup steps** (D15).

@@ -38,6 +38,12 @@ ContractPulse makes outbound HTTP requests to user-supplied URLs and stores cred
 - Sensitive-looking headers (`Authorization`, `X-Api-Key`, `*token*`, `*secret*`, …) are rejected in the plain `headers` field, so they can't bypass encryption.
 - Webhook signing secrets are generated server-side, shown **once**, and stored encrypted.
 
+**Setup steps (login before a check).**
+- The request body and any auth are encrypted under a separate purpose (`monitor-setup-step`).
+- Plain setup headers go through the same credential-header rejection as monitor headers.
+- Extracted tokens live only in memory for one check: they are never persisted or logged, and errors name the path or header, not the value.
+- The setup URL goes through the same SSRF validation and connect-time enforcement as the main request.
+
 ## 3. Logging and stored evidence
 
 - Every log line passes through central redaction. It masks values under sensitive keys, `Bearer`/`Basic` credentials, secret-looking query parameters and URL user-info.
@@ -45,16 +51,25 @@ ContractPulse makes outbound HTTP requests to user-supplied URLs and stores cred
 - Checks store the response *structure*, not response bodies. Webhook payloads redact secret-looking query parameters from monitor URLs.
 - Errors never include ciphertext or key material.
 
-## 4. API surface
+## 4. AI analysis data minimisation
 
-- Every `/api` route requires `Authorization: Bearer $API_TOKEN`, compared in constant time.
+The optional AI feature is off by default (`AI_ANALYSIS_ENABLED`). When enabled, the model receives evidence built by [src/ai/evidence.ts](../src/ai/evidence.ts):
+- **Included:** failure kinds, HTTP status codes, latencies, check ids, JSON *paths* of contract issues and schema changes, assertion descriptions (which come from the user's own configuration), and the endpoint as scheme + host + path.
+- **Never included:** response bodies or values, headers, credentials, setup-step data, or URL query strings.
+- **Stored error messages are only forwarded where ContractPulse generates them without echoing response content.** JSON-parser errors can quote the body, so they are replaced with a fixed summary.
+
+Tests assert that none of these secrets or values appear in the evidence ([test/ai.test.ts](../test/ai.test.ts)).
+
+## 5. API surface
+
+- Every `/api` route and `/metrics` requires `Authorization: Bearer $API_TOKEN`, compared in constant time.
 - Bodies are limited to 2 MB, and all input is validated with zod (unknown fields rejected).
 - Property paths reject `__proto__`, `constructor` and `prototype`.
 - OpenAPI documents may only use local `$ref`s, and YAML alias expansion is capped.
 - Security headers: `nosniff`, `DENY` framing and `no-referrer`. `x-powered-by` is disabled.
 - Docker: non-root user, production deps only, Postgres not published to the host, ports bound to `127.0.0.1`.
 
-## 5. Repository hygiene
+## 6. Repository hygiene
 
 - `.env` is git-ignored and `.env.example` holds placeholders only.
 - **Pre-commit hook** (`.githooks/pre-commit`, installed by `npm install`): scans staged files for credential patterns and blocks `.env` files.
