@@ -93,6 +93,10 @@ It also receives webhooks at `POST /webhooks` (view them at `GET /webhooks`), so
 |---|---|---|
 | ![](docs/screenshots/incident.png) | ![](docs/screenshots/schema-drift.png) | ![](docs/screenshots/latency.png) |
 
+| OpenAPI version comparison | Long-term history |
+|---|---|
+| ![](docs/screenshots/spec-compare.png) | ![](docs/screenshots/history.png) |
+
 ## Engineering decisions
 
 Full write-ups are in [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D16). In short:

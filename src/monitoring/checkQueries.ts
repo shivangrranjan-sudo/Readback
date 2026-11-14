@@ -81,6 +81,8 @@ export async function dashboardSummary(db: Queryable) {
                FROM incidents i WHERE i.monitor_id = m.id AND i.status = 'open') AS "openIncident",
             (SELECT count(*) FROM schema_drifts d WHERE d.monitor_id = m.id AND d.status = 'open')::int AS "openDrifts",
             (SELECT b.status FROM schema_baselines b WHERE b.monitor_id = m.id AND b.status IN ('learning','active')) AS "baselineStatus",
+            EXISTS (SELECT 1 FROM maintenance_windows w WHERE (w.monitor_id = m.id OR w.monitor_id IS NULL)
+                      AND w.starts_at <= now() AND w.ends_at > now()) AS "inMaintenance",
             COALESCE((SELECT json_agg(s.status ORDER BY s.id) FROM
                (SELECT id, status FROM checks c WHERE c.monitor_id = m.id ORDER BY id DESC LIMIT 30) s), '[]'::json) AS "recentStatuses"
        FROM monitors m ORDER BY m.id`,

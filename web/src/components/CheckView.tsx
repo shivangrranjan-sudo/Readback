@@ -26,6 +26,7 @@ export function ChangeList({ changes }: { changes: SchemaChange[] }) {
           <span className="mark">{c.severity === "breaking" ? "✗" : "+"}</span>
           <span>
             <span className="pill">{humanize(c.kind)}</span> <code>{c.message}</code>
+            {c.outsideConsumerContract && <> <span className="pill">outside consumed fields</span></>}
           </span>
         </div>
       ))}
@@ -49,15 +50,23 @@ export function CheckView({ check }: { check: CheckDetail }) {
         <dt>Content type</dt><dd>{check.contentType ?? "—"}</dd>
         <dt>Response size</dt><dd>{check.responseBytes ?? "—"} bytes</dd>
         <dt>Attempts</dt><dd>{check.attempts}</dd>
+        {check.inMaintenance && <><dt>Maintenance</dt><dd>ran during a maintenance window: not used for incidents</dd></>}
         {check.latency && <><dt>Latency verdict</dt><dd>{check.latency.reason}</dd></>}
       </dl>
 
       {check.contractIssues.length > 0 && (
         <div>
-          <h3>OpenAPI contract</h3>
-          {check.contractIssues.map((i, n) => (
-            <div key={n} className="issue bad"><span className="mark">✗</span><code>{i.message}</code></div>
-          ))}
+          <h3>Contract</h3>
+          {check.contractIssues.map((i, n) =>
+            i.severity === "info" ? (
+              <div key={n} className="issue infoissue">
+                <span className="mark">i</span>
+                <span><code>{i.message}</code> <span className="pill">outside consumed fields</span></span>
+              </div>
+            ) : (
+              <div key={n} className="issue bad"><span className="mark">✗</span><code>{i.message}</code></div>
+            ),
+          )}
         </div>
       )}
 

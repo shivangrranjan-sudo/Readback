@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, type CheckDetail, type CheckSummary, type Incident } from "../api.ts";
 import { CheckView } from "../components/CheckView.tsx";
+import { AnalysisPanel } from "../components/AnalysisPanel.tsx";
 import { duration, ErrorBox, fmtTime, humanize, StatusBadge, useData } from "../lib.tsx";
 import { IncidentTable } from "./MonitorDetail.tsx";
 
@@ -64,6 +65,7 @@ export function IncidentDetail({ id }: { id: number }) {
               <dt>Failed checks</dt><dd>{i.failureCount}</dd>
             </dl>
           </div>
+          <AnalysisPanel incidentId={i.id} onSelectCheck={setCheckId} />
           <div className="card">
             <h2>Timeline</h2>
             <ul className="timeline">

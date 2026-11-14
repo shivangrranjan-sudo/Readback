@@ -15,12 +15,7 @@
 
 ## Next
 
-1. **Dashboard catch-up.** These features are API-only for now:
-   - a history chart from rollups,
-   - a maintenance window UI,
-   - a spec-comparison view,
-   - consumed-paths and setup-step fields in the monitor form,
-   - an AI analysis panel on the incident page.
+1. ~~Dashboard catch-up~~ (done: history charts, maintenance page and banner, spec comparison + migration, consumed fields and login step in the monitor form, AI analysis panel, System page).
 2. **Dashboard usability:**
    - an assertion builder instead of raw JSON,
    - "test this monitor" before saving,

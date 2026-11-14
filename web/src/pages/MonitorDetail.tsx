@@ -5,14 +5,17 @@ import {
   type CheckDetail,
   type CheckSummary,
   type Drift,
+  type HistoryPoint,
   type Incident,
+  type MaintenanceWindow,
   type Monitor,
 } from "../api.ts";
+import { LatencyTrendChart, OutcomeChart } from "../components/HistoryCharts.tsx";
 import { ChangeList, CheckView, SchemaTree } from "../components/CheckView.tsx";
 import { LatencyChart, type LatencyPoint } from "../components/LatencyChart.tsx";
 import { duration, ErrorBox, fmtTime, humanize, navigate, StatusBadge, timeAgo, useData } from "../lib.tsx";
 
-type Tab = "checks" | "latency" | "schema" | "incidents" | "config";
+type Tab = "checks" | "latency" | "history" | "schema" | "incidents" | "config";
 
 export function MonitorDetail({ id }: { id: number }) {
   const [tab, setTab] = useState<Tab>("checks");
@@ -25,6 +28,11 @@ export function MonitorDetail({ id }: { id: number }) {
     5000,
   );
   const [checks, , reloadChecks] = useData(() => api<{ checks: CheckSummary[] }>("GET", `/api/monitors/${id}/checks?limit=50`), [id], 5000);
+  const [windows, , reloadWindows] = useData(
+    () => api<{ windows: MaintenanceWindow[] }>("GET", `/api/maintenance-windows?state=active&monitorId=${id}`),
+    [id],
+    10000,
+  );
 
   const runCheck = async () => {
     setBusy(true);
@@ -74,9 +82,10 @@ export function MonitorDetail({ id }: { id: number }) {
         </div>
       </div>
       <ErrorBox error={actionError} />
+      <MaintenanceBanner monitorId={id} active={windows?.windows ?? []} onChange={() => { reloadWindows(); reloadMonitor(); }} onError={setActionError} />
 
       <div className="tabs" role="tablist">
-        {(["checks", "latency", "schema", "incidents", "config"] as Tab[]).map((t) => (
+        {(["checks", "latency", "history", "schema", "incidents", "config"] as Tab[]).map((t) => (
           <button key={t} className={tab === t ? "active" : ""} onClick={() => setTab(t)} role="tab" aria-selected={tab === t}>
             {t === "schema" ? "Schema & drift" : t[0]!.toUpperCase() + t.slice(1)}
           </button>
@@ -85,6 +94,7 @@ export function MonitorDetail({ id }: { id: number }) {
 
       {tab === "checks" && <ChecksTab checks={checks?.checks ?? null} selected={selected} onSelect={setSelected} />}
       {tab === "latency" && <LatencyTab id={id} onSelect={(c) => { setSelected(c); setTab("checks"); }} />}
+      {tab === "history" && <HistoryTab id={id} />}
       {tab === "schema" && <SchemaTab id={id} driftEnabled={mon.driftDetection} />}
       {tab === "incidents" && <IncidentsTab id={id} />}
       {tab === "config" && <ConfigTab monitor={mon} />}
@@ -109,6 +119,7 @@ function ChecksTab({ checks, selected, onSelect }: { checks: CheckSummary[] | nu
                 <td>
                   <StatusBadge status={c.status} />
                   {c.failureKind && <div className="small muted">{humanize(c.failureKind)}</div>}
+                  {c.inMaintenance && <div><span className="pill">maintenance</span></div>}
                 </td>
                 <td>{c.httpStatus ?? "—"}</td>
                 <td>{c.latencyMs !== null ? `${c.latencyMs} ms` : "—"}</td>
@@ -282,6 +293,19 @@ function ConfigTab({ monitor: m }: { monitor: Monitor }) {
           <dt>Interval</dt><dd>{m.intervalSeconds}s</dd>
           <dt>Incidents</dt><dd>open after {m.failureThreshold} failure(s), resolve after {m.recoveryThreshold} success(es)</dd>
         </dl>
+        <h3>Setup step</h3>
+        {m.setupStep ? (
+          <dl className="kv">
+            <dt>Request</dt><dd>{m.setupStep.method} {m.setupStep.url}</dd>
+            <dt>Secrets</dt><dd>body / auth stored encrypted, never shown</dd>
+            <dt>Injects</dt>
+            <dd>
+              {m.setupStep.extract.map((e, i) => (
+                <div key={i}><code>{e.from === "body" ? e.path : `header ${e.name}`}</code> → <code>{e.toHeader}: {e.prefix ?? ""}…</code></div>
+              ))}
+            </dd>
+          </dl>
+        ) : <div className="muted small">none: the request is sent directly</div>}
       </div>
       <div className="card">
         <h2>Contract</h2>
@@ -290,10 +314,143 @@ function ConfigTab({ monitor: m }: { monitor: Monitor }) {
           <dt>OpenAPI</dt><dd>{m.openapi ? `spec #${m.openapi.specId} · ${m.openapi.method} ${m.openapi.path}` : "none"}</dd>
           <dt>Drift detection</dt><dd>{m.driftDetection ? `on (learn from ${m.baselineSamples} samples)` : "off"}</dd>
           <dt>Ignored paths</dt><dd>{m.schemaIgnorePaths.length ? m.schemaIgnorePaths.join(", ") : "—"}</dd>
+          <dt>Consumed fields</dt>
+          <dd>
+            {m.consumedPaths.length
+              ? <>{m.consumedPaths.map((p) => <code key={p} style={{ marginRight: 6 }}>{p}</code>)}<div className="hint">Must be present; changes elsewhere are informational.</div></>
+              : "whole response (no consumer contract)"}
+          </dd>
         </dl>
         <h3>Assertions</h3>
         <pre>{JSON.stringify(m.assertions, null, 2)}</pre>
       </div>
+    </div>
+  );
+}
+
+function MaintenanceBanner({ monitorId, active, onChange, onError }: {
+  monitorId: number;
+  active: MaintenanceWindow[];
+  onChange: () => void;
+  onError: (e: unknown) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [minutes, setMinutes] = useState(60);
+  const [reason, setReason] = useState("");
+
+  if (active.length > 0) {
+    const w = active[0]!;
+    return (
+      <div className="banner">
+        <span className="status disabled">🛠 In maintenance</span>
+        <span className="small">
+          {w.monitorId === null ? "All monitors" : "This monitor"} until <strong>{fmtTime(w.endsAt)}</strong>
+          {w.reason ? <> · {w.reason}</> : null}. Checks are recorded but won’t open incidents or send alerts.
+        </span>
+        <div className="spacer" />
+        <button onClick={() => api("POST", `/api/maintenance-windows/${w.id}/end`).then(onChange, onError)}>End now</button>
+      </div>
+    );
+  }
+  if (!open) {
+    return (
+      <div style={{ marginBottom: 10 }}>
+        <button className="link small" onClick={() => setOpen(true)}>🛠 Start a maintenance window…</button>
+      </div>
+    );
+  }
+  const start = async () => {
+    try {
+      await api("POST", "/api/maintenance-windows", {
+        monitorId,
+        endsAt: new Date(Date.now() + minutes * 60_000).toISOString(),
+        reason: reason || undefined,
+      });
+      setOpen(false);
+      setReason("");
+      onChange();
+    } catch (e) {
+      onError(e);
+    }
+  };
+  return (
+    <div className="banner">
+      <strong className="small">Maintenance for</strong>
+      <select value={minutes} onChange={(e) => setMinutes(Number(e.target.value))} style={{ width: "auto" }}>
+        {[15, 30, 60, 120, 240, 480].map((m) => <option key={m} value={m}>{m < 60 ? `${m} min` : `${m / 60} h`}</option>)}
+      </select>
+      <input placeholder="Reason (optional)" value={reason} onChange={(e) => setReason(e.target.value)} style={{ maxWidth: 280 }} />
+      <button className="primary" onClick={start}>Start</button>
+      <button onClick={() => setOpen(false)}>Cancel</button>
+    </div>
+  );
+}
+
+function HistoryTab({ id }: { id: number }) {
+  const [days, setDays] = useState(30);
+  const [resolution, setResolution] = useState<"hour" | "day">("day");
+  const [data, error] = useData(
+    () => api<{ points: HistoryPoint[]; uptimePercent: number | null; totalChecks: number }>(
+      "GET", `/api/monitors/${id}/history?days=${days}&resolution=${resolution}`),
+    [id, days, resolution],
+    60000,
+  );
+  const [table, setTable] = useState(false);
+  if (error) return <ErrorBox error={error} />;
+  const p = data?.points ?? [];
+  const failed = p.reduce((a, x) => a + x.failed, 0);
+  const p95s = p.map((x) => x.latencyP95).filter((v): v is number => v !== null);
+
+  return (
+    <div className="stack">
+      <div className="row">
+        <select value={days} onChange={(e) => setDays(Number(e.target.value))} style={{ width: "auto" }}>
+          {[1, 7, 30, 90, 365].map((d) => <option key={d} value={d}>Last {d === 1 ? "24 hours" : `${d} days`}</option>)}
+        </select>
+        <select value={resolution} onChange={(e) => setResolution(e.target.value as "hour" | "day")} style={{ width: "auto" }}>
+          <option value="day">Per day</option>
+          <option value="hour">Per hour</option>
+        </select>
+        <div className="spacer" />
+        <button className="link small" onClick={() => setTable((t) => !t)}>{table ? "Show charts" : "Show table"}</button>
+      </div>
+      <div className="stat-tiles">
+        <div className="card stat-tile"><div className="value">{data?.uptimePercent !== null && data?.uptimePercent !== undefined ? `${data.uptimePercent}%` : "—"}</div><div className="label">Uptime (passed + degraded, excl. maintenance)</div></div>
+        <div className="card stat-tile"><div className="value">{data ? data.totalChecks.toLocaleString() : "—"}</div><div className="label">Checks in period</div></div>
+        <div className="card stat-tile"><div className="value">{data ? failed.toLocaleString() : "—"}</div><div className="label">Failed checks</div></div>
+        <div className="card stat-tile"><div className="value">{p95s.length ? `${Math.max(...p95s)} ms` : "—"}</div><div className="label">Worst p95 latency</div></div>
+      </div>
+      {data && p.length === 0 && (
+        <div className="card empty-state">
+          No rolled-up history yet. Hourly summaries are produced by the worker once an hour has fully elapsed.
+        </div>
+      )}
+      {p.length > 0 && (table ? (
+        <div className="card table-wrap" style={{ padding: 0 }}>
+          <table>
+            <thead><tr><th>Period</th><th>Uptime</th><th>Passed</th><th>Degraded</th><th>Failed</th><th>Maint.</th><th>p50</th><th>p95</th><th>Max</th></tr></thead>
+            <tbody>
+              {[...p].reverse().map((x) => (
+                <tr key={x.bucketStart}>
+                  <td className="small">{fmtTime(x.bucketStart)}</td>
+                  <td>{x.uptimePercent ?? "—"}{x.uptimePercent !== null ? "%" : ""}</td>
+                  <td>{x.passed}</td><td>{x.degraded}</td><td>{x.failed}</td><td>{x.maintenance}</td>
+                  <td>{x.latencyP50 ?? "—"}</td><td>{x.latencyP95 ?? "—"}</td><td>{x.latencyMax ?? "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <div className="grid cols-2">
+          <div className="card"><h2>Check outcomes</h2><OutcomeChart points={p} resolution={resolution} /></div>
+          <div className="card"><h2>Latency percentiles</h2><LatencyTrendChart points={p} resolution={resolution} /></div>
+        </div>
+      ))}
+      <p className="hint">
+        Raw checks are kept for the retention period; these hourly summaries are kept forever. Daily p50/p95 are request-weighted
+        averages of hourly percentiles.
+      </p>
     </div>
   );
 }

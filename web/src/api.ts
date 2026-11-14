@@ -81,6 +81,7 @@ export interface DashboardMonitor {
   openIncident: { id: number; category: string; title: string; openedAt: string } | null;
   openDrifts: number;
   baselineStatus: "learning" | "active" | null;
+  inMaintenance: boolean;
   recentStatuses: CheckStatus[];
 }
 
@@ -97,6 +98,8 @@ export interface Monitor {
   openapi: { specId: number; method: string; path: string } | null;
   driftDetection: boolean;
   schemaIgnorePaths: string[];
+  consumedPaths: string[];
+  setupStep: SetupStepPublic | null;
   baselineSamples: number;
   intervalSeconds: number;
   timeoutMs: number;
@@ -120,6 +123,7 @@ export interface CheckSummary {
   latencyMs: number | null;
   startedAt: string;
   attempts: number;
+  inMaintenance?: boolean;
   contractIssueCount?: number;
   failedAssertionCount?: number;
   schemaChangeCount?: number;
@@ -132,6 +136,7 @@ export interface SchemaChange {
   message: string;
   from?: string;
   to?: string;
+  outsideConsumerContract?: boolean;
 }
 
 export interface CheckDetail extends CheckSummary {
@@ -140,7 +145,7 @@ export interface CheckDetail extends CheckSummary {
   ttfbMs: number | null;
   finalUrl: string | null;
   assertionResults: { index: number; description: string; passed: boolean; expected: unknown; actual: unknown; message: string | null }[];
-  contractIssues: { kind: string; path: string | null; message: string }[];
+  contractIssues: { kind: string; path: string | null; message: string; severity?: "error" | "info" }[];
   schemaChanges: SchemaChange[];
   observedSchema: SchemaNode | null;
   latency: { anomalous: boolean; reason: string; thresholdMs: number | null } | null;
@@ -197,4 +202,96 @@ export interface Spec {
   openapiVersion: string;
   createdAt: string;
   operations?: { method: string; path: string; operationId: string | null; summary: string | null }[];
+}
+
+/** Fetch a text endpoint (e.g. /metrics) with the API token. */
+export async function apiText(path: string): Promise<string> {
+  const res = await fetch(path, { headers: { authorization: `Bearer ${getToken() ?? ""}` } });
+  if (res.status === 401) {
+    listeners.forEach((fn) => fn());
+    throw new ApiError(401, "Unauthorized");
+  }
+  if (!res.ok) throw new ApiError(res.status, `HTTP ${res.status}`);
+  return res.text();
+}
+
+export interface Extraction {
+  from: "body" | "header";
+  path?: string;
+  name?: string;
+  toHeader: string;
+  prefix?: string;
+}
+
+export interface SetupStepPublic {
+  url: string;
+  method: string;
+  headers: Record<string, string>;
+  extract: Extraction[];
+  secretsConfigured: true;
+}
+
+export interface HistoryPoint {
+  bucketStart: string;
+  total: number;
+  passed: number;
+  degraded: number;
+  failed: number;
+  maintenance: number;
+  uptimePercent: number | null;
+  latencyAvg: number | null;
+  latencyP50: number | null;
+  latencyP95: number | null;
+  latencyMax: number | null;
+}
+
+export interface MaintenanceWindow {
+  id: number;
+  monitorId: number | null;
+  startsAt: string;
+  endsAt: string;
+  reason: string | null;
+  createdAt: string;
+}
+
+export interface SpecChange {
+  severity: "breaking" | "warning" | "info";
+  kind: string;
+  location: string;
+  message: string;
+}
+
+export interface SpecComparison {
+  from: { id: number; name: string };
+  diff: {
+    summary: { breaking: number; warning: number; info: number };
+    operations: { method: string; path: string; status: "removed" | "added" | "changed"; changes: SpecChange[] }[];
+  };
+  affectedMonitors: {
+    monitorId: number;
+    monitorName: string;
+    operation: string;
+    operationRemoved: boolean;
+    breaking: number;
+    warnings: number;
+    changes: SpecChange[];
+  }[];
+}
+
+export interface IncidentAnalysisRecord {
+  id: number;
+  model: string;
+  createdAt: string;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  reused?: boolean;
+  analysis: {
+    summary: string;
+    observedFacts: { statement: string; checkIds: number[] }[];
+    hypotheses: { statement: string; confidence: "low" | "medium" | "high"; supportingCheckIds: number[] }[];
+    suggestedNextSteps: string[];
+    insufficientEvidence: boolean;
+    insufficientEvidenceReason: string;
+  };
+  grounding: { grounded: boolean; violations: { item: string; problem: string }[] };
 }

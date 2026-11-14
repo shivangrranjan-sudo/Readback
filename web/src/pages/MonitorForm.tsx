@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, type Monitor, type Spec } from "../api.ts";
+import { api, type Extraction, type Monitor, type Spec } from "../api.ts";
 import { ErrorBox, navigate, useData } from "../lib.tsx";
 
 const EXAMPLE_ASSERTIONS = `[
@@ -9,6 +9,8 @@ const EXAMPLE_ASSERTIONS = `[
 ]`;
 
 type AuthType = "none" | "bearer" | "header" | "basic" | "keep";
+type SetupMode = "keep" | "none" | "set";
+const emptyExtraction = (): Extraction => ({ from: "body", path: "access_token", toHeader: "Authorization", prefix: "Bearer " });
 
 export function MonitorForm({ id }: { id?: number }) {
   const editing = id !== undefined;
@@ -28,6 +30,7 @@ export function MonitorForm({ id }: { id?: number }) {
     driftDetection: true,
     baselineSamples: 5,
     schemaIgnorePaths: "",
+    consumedPaths: "",
     expectedStatusCodes: "",
     headers: "{}",
     body: "",
@@ -37,6 +40,9 @@ export function MonitorForm({ id }: { id?: number }) {
   });
   const [auth, setAuth] = useState<{ type: AuthType; token: string; headerName: string; value: string; username: string; password: string }>({
     type: editing ? "keep" : "none", token: "", headerName: "X-Api-Key", value: "", username: "", password: "",
+  });
+  const [setup, setSetup] = useState<{ mode: SetupMode; url: string; method: string; body: string; extract: Extraction[] }>({
+    mode: editing ? "keep" : "none", url: "", method: "POST", body: "", extract: [emptyExtraction()],
   });
   const [error, setError] = useState<unknown>(null);
   const [saving, setSaving] = useState(false);
@@ -57,6 +63,7 @@ export function MonitorForm({ id }: { id?: number }) {
       driftDetection: m.driftDetection,
       baselineSamples: m.baselineSamples,
       schemaIgnorePaths: m.schemaIgnorePaths.join(", "),
+      consumedPaths: m.consumedPaths.join(", "),
       expectedStatusCodes: m.expectedStatusCodes?.join(", ") ?? "",
       headers: JSON.stringify(m.headers, null, 2),
       body: m.requestBody ?? "",
@@ -103,7 +110,27 @@ export function MonitorForm({ id }: { id?: number }) {
       body: f.body.trim() ? f.body : null,
       assertions,
       openapi: f.specId && f.operation ? { specId: Number(f.specId), method: opMethod, path: opPath.join(" ") } : null,
+      consumedPaths: f.consumedPaths.split(",").map((s) => s.trim()).filter(Boolean),
     };
+    if (setup.mode === "none") body.setupStep = null;
+    else if (setup.mode === "set") {
+      let setupBody: unknown = setup.body.trim() ? setup.body : null;
+      try {
+        if (typeof setupBody === "string") setupBody = JSON.parse(setupBody);
+      } catch {
+        /* not JSON: send as a raw string body */
+      }
+      body.setupStep = {
+        url: setup.url,
+        method: setup.method,
+        body: setupBody,
+        extract: setup.extract.map((e) =>
+          e.from === "body"
+            ? { from: "body", path: e.path ?? "", toHeader: e.toHeader, prefix: e.prefix ?? "" }
+            : { from: "header", name: e.name ?? "", toHeader: e.toHeader, prefix: e.prefix ?? "" },
+        ),
+      };
+    }
     if (auth.type === "none") body.auth = null;
     else if (auth.type === "bearer") body.auth = { type: "bearer", token: auth.token };
     else if (auth.type === "header") body.auth = { type: "header", headerName: auth.headerName, value: auth.value };
@@ -225,11 +252,74 @@ export function MonitorForm({ id }: { id?: number }) {
       </div>
 
       <div className="card">
+        <h2>Setup step (log in first)</h2>
+        <p className="hint">
+          Runs before every check (e.g. POST /login). Values from its response are injected as headers into the monitored request.
+          The body is a secret: encrypted at rest and never shown again. Extracted tokens are never stored.
+        </p>
+        <div className="form-grid">
+          <label className="field">Setup step
+            <select value={setup.mode} onChange={(e) => setSetup({ ...setup, mode: e.target.value as SetupMode })}>
+              {editing && <option value="keep">Keep current ({existing?.monitor.setupStep ? `${existing.monitor.setupStep.method} ${existing.monitor.setupStep.url}` : "none"})</option>}
+              <option value="none">None</option>
+              <option value="set">{editing ? "Replace with…" : "Log in before each check"}</option>
+            </select>
+          </label>
+        </div>
+        {setup.mode === "set" && (
+          <div className="stack" style={{ marginTop: 12 }}>
+            <div className="form-grid">
+              <label className="field" style={{ gridColumn: "span 2" }}>Login URL
+                <input required placeholder="https://api.example.com/auth/login" value={setup.url} onChange={(e) => setSetup({ ...setup, url: e.target.value })} />
+              </label>
+              <label className="field">Method
+                <select value={setup.method} onChange={(e) => setSetup({ ...setup, method: e.target.value })}>
+                  {["POST", "GET", "PUT", "PATCH"].map((m) => <option key={m}>{m}</option>)}
+                </select>
+              </label>
+            </div>
+            <label className="field">Request body (JSON or text, secret)
+              <textarea style={{ minHeight: 70 }} placeholder='{"username": "svc-monitor", "password": "…"}' value={setup.body} onChange={(e) => setSetup({ ...setup, body: e.target.value })} />
+            </label>
+            <div>
+              <div className="small" style={{ color: "var(--text-secondary)", marginBottom: 6 }}>Inject into the monitored request</div>
+              {setup.extract.map((x, i) => {
+                const upd = (patch: Partial<Extraction>) => setSetup({ ...setup, extract: setup.extract.map((e, k) => (k === i ? { ...e, ...patch } : e)) });
+                return (
+                  <div key={i} className="extract-row" style={{ marginBottom: 8 }}>
+                    <label className="field">From
+                      <select value={x.from} onChange={(e) => upd({ from: e.target.value as "body" | "header" })}>
+                        <option value="body">JSON body</option>
+                        <option value="header">Header</option>
+                      </select>
+                    </label>
+                    {x.from === "body"
+                      ? <label className="field">Path<input value={x.path ?? ""} onChange={(e) => upd({ path: e.target.value })} placeholder="access_token" /></label>
+                      : <label className="field">Header name<input value={x.name ?? ""} onChange={(e) => upd({ name: e.target.value })} placeholder="X-Session-Id" /></label>}
+                    <label className="field">Into header<input value={x.toHeader} onChange={(e) => upd({ toHeader: e.target.value })} /></label>
+                    <label className="field">Prefix<input value={x.prefix ?? ""} onChange={(e) => upd({ prefix: e.target.value })} placeholder="Bearer " /></label>
+                    <button type="button" disabled={setup.extract.length === 1} onClick={() => setSetup({ ...setup, extract: setup.extract.filter((_, k) => k !== i) })}>Remove</button>
+                  </div>
+                );
+              })}
+              {setup.extract.length < 5 && (
+                <button type="button" className="link small" onClick={() => setSetup({ ...setup, extract: [...setup.extract, emptyExtraction()] })}>+ Add another value</button>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="card">
         <h2>Schema drift & incidents</h2>
         <div className="form-grid">
           <label className="check"><input type="checkbox" checked={f.driftDetection} onChange={(e) => set("driftDetection", e.target.checked)} /> Detect schema drift (inferred baseline)</label>
           <label className="field">Learn baseline from N healthy responses<input type="number" min={1} max={100} value={f.baselineSamples} onChange={(e) => set("baselineSamples", Number(e.target.value))} /></label>
           <label className="field">Ignore paths (comma-separated)<input placeholder="meta, items[*].updatedAt" value={f.schemaIgnorePaths} onChange={(e) => set("schemaIgnorePaths", e.target.value)} /></label>
+          <label className="field">Consumed fields (comma-separated)
+            <input placeholder="id, email, items[*].price" value={f.consumedPaths} onChange={(e) => set("consumedPaths", e.target.value)} />
+            <span className="hint">Fields your client reads. They must be present; changes elsewhere become informational. Blank = whole response.</span>
+          </label>
           <label className="field">Open incident after N failures<input type="number" min={1} max={20} value={f.failureThreshold} onChange={(e) => set("failureThreshold", Number(e.target.value))} /></label>
           <label className="field">Resolve after N successes<input type="number" min={1} max={20} value={f.recoveryThreshold} onChange={(e) => set("recoveryThreshold", Number(e.target.value))} /></label>
         </div>

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, type Spec } from "../api.ts";
 import { ErrorBox, fmtTime, StatusBadge, useData } from "../lib.tsx";
+import { SpecCompare } from "../components/SpecCompare.tsx";
 
 export function Specs() {
   const [data, error, reload] = useData(() => api<{ specs: Spec[] }>("GET", "/api/specs"), []);
@@ -70,6 +71,7 @@ export function Specs() {
           <div><button className="primary">Upload</button></div>
         </form>
       </div>
+      {data && data.specs.length >= 1 && <SpecCompare specs={data.specs} onMigrated={reload} />}
     </div>
   );
 }

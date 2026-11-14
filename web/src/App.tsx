@@ -6,6 +6,8 @@ import { MonitorDetail } from "./pages/MonitorDetail.tsx";
 import { MonitorForm } from "./pages/MonitorForm.tsx";
 import { Overview } from "./pages/Overview.tsx";
 import { Notifications, Specs } from "./pages/Settings.tsx";
+import { Maintenance } from "./pages/Maintenance.tsx";
+import { System } from "./pages/System.tsx";
 
 function Login({ onLogin }: { onLogin: () => void }) {
   const [value, setValue] = useState("");
@@ -55,6 +57,8 @@ export function App() {
   else if (section === "incidents") page = <IncidentList />;
   else if (section === "specs") page = <Specs />;
   else if (section === "notifications") page = <Notifications />;
+  else if (section === "maintenance") page = <Maintenance />;
+  else if (section === "system") page = <System />;
   else page = <Overview />;
 
   const nav = [
@@ -62,6 +66,8 @@ export function App() {
     ["incidents", "Incidents"],
     ["specs", "Specs"],
     ["notifications", "Notifications"],
+    ["maintenance", "Maintenance"],
+    ["system", "System"],
   ] as const;
 
   return (

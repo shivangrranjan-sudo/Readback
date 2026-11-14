@@ -47,6 +47,7 @@ export function Overview() {
                 {m.hasSpec && <span className="pill">OpenAPI</span>}
                 {m.baselineStatus && <span className="pill">baseline {m.baselineStatus}</span>}
                 {m.openDrifts > 0 && <span className="pill">{m.openDrifts} drift{m.openDrifts > 1 ? "s" : ""} to review</span>}
+                {m.inMaintenance && <span className="pill">🛠 in maintenance</span>}
               </div>
               {m.openIncident && (
                 <div className="row small">
