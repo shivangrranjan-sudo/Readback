@@ -241,8 +241,9 @@ h1, h2, .health-text { text-wrap: balance; }
 .crumbs svg { width: 14px; height: 14px; }
 .title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .endpoint { font-family: var(--mono); font-size: 13px; color: var(--text-secondary); display: flex; gap: 8px; align-items: baseline; margin-top: 6px; min-width: 0; }
-.endpoint .method { font-weight: 600; color: var(--text-primary); }
-.endpoint .path { overflow-wrap: anywhere; }
+/* The method never shrinks or breaks ("GE" / "T"); only the URL wraps. */
+.endpoint .method { font-weight: 600; color: var(--text-primary); flex: none; white-space: nowrap; overflow-wrap: normal; }
+.endpoint .path { overflow-wrap: anywhere; min-width: 0; }
 
 .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; }
 .grid { display: grid; gap: 16px; }
