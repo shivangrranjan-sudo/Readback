@@ -182,6 +182,18 @@ export function monitorRoutes(ctx: AppContext): Router {
     res.json(await acceptDrift(ctx, parseId(req.params.driftId, "drift id")));
   });
 
+  // Value drift: fields that started arriving null or empty (counts only, never values).
+  r.get("/monitors/:id/value-drifts", async (req, res) => {
+    const id = parseId(req.params.id);
+    const rows = await ctx.db.query(
+      `SELECT id, path, kind, before_rate AS "beforeRate", after_rate AS "afterRate", status,
+              first_check_id AS "firstCheckId", first_seen_at AS "firstSeenAt", last_seen_at AS "lastSeenAt", resolved_at AS "resolvedAt"
+         FROM value_drifts WHERE monitor_id = $1 ORDER BY (status = 'open') DESC, first_seen_at DESC LIMIT 50`,
+      [id],
+    );
+    res.json({ valueDrifts: rows.rows });
+  });
+
   // Learned response shapes for the contract lockfile (`readback lock pull`). No secrets.
   r.get("/contracts", async (_req, res) => {
     res.json({ contracts: await listContracts(ctx) });

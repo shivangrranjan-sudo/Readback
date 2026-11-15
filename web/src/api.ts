@@ -113,6 +113,29 @@ export interface DashboardMonitor {
   coverage24h: number | null;
   /** Scheduled checks that didn't happen in the last 24 h because Readback wasn't running. */
   missedChecks24h: number;
+  /** A Deprecation/Sunset announcement from the API's response headers. */
+  deprecation: DeprecationNotice | null;
+}
+
+export interface DeprecationNotice {
+  deprecated: boolean;
+  since: string | null;
+  sunset: string | null;
+  link: string | null;
+}
+
+/** A field that started arriving null or empty (counts only, never values). */
+export interface ValueDrift {
+  id: number;
+  path: string;
+  kind: "became_null" | "became_empty";
+  beforeRate: number;
+  afterRate: number;
+  status: "open" | "resolved";
+  firstCheckId: number | null;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  resolvedAt: string | null;
 }
 
 /** A period when no worker was running, so nothing was checked. */
@@ -177,7 +200,9 @@ export type ActivityType =
   | "alert.failed"
   | "maintenance.started"
   | "monitor.created"
-  | "observer.gap";
+  | "observer.gap"
+  | "deprecation.announced"
+  | "value_drift.detected";
 
 export interface ActivityItem {
   type: ActivityType;
@@ -205,6 +230,7 @@ export interface Monitor {
   schemaIgnorePaths: string[];
   consumedPaths: string[];
   setupStep: SetupStepPublic | null;
+  deprecation: DeprecationNotice | null;
   baselineSamples: number;
   intervalSeconds: number;
   timeoutMs: number;

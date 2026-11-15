@@ -418,6 +418,8 @@ kbd {
   background: color-mix(in srgb, var(--warning) 7%, var(--surface-1)); padding: 10px 12px; margin-bottom: 16px; font-size: 13.5px;
 }
 .notice strong { color: var(--warning-text); font-weight: 600; }
+.notice.urgent { border-color: color-mix(in srgb, var(--critical) 40%, transparent); background: color-mix(in srgb, var(--critical) 5%, var(--surface-1)); }
+.notice.urgent strong { color: var(--critical-text); }
 
 /* "While you were away": top-right, stays until dismissed, enters from where it sits. */
 .return-notice {
@@ -691,6 +693,7 @@ tr.selected td:first-child { box-shadow: inset 2px 0 0 var(--accent); }
 .issue .mark { font-weight: 700; width: 14px; flex: none; text-align: center; }
 .issue.bad .mark { color: var(--critical-text); }
 .issue.ok .mark { color: var(--good-text); }
+.issue.warn .mark { color: var(--warning-text); }
 .issue.info .mark, .issue.infoissue .mark { color: var(--text-muted); }
 
 .timeline { list-style: none; padding: 0; margin: 0; border-left: 1px solid var(--border-strong); margin-left: 4px; }

@@ -25,6 +25,8 @@ import type { SsrfPolicy } from "../security/ssrf.ts";
 import { parsePath, pathsOverlap, resolvePath, type PathSegment } from "../contract/path.ts";
 import { httpRequest, RequestError, type HttpRequestOptions, type HttpResponse, type PhaseTimings } from "./httpClient.ts";
 import type { Diagnosis } from "./diagnosis.ts";
+import { parseDeprecation, type DeprecationNotice } from "../contract/deprecation.ts";
+import { computeValueStats, type ValueStats } from "../contract/valueStats.ts";
 import { evaluateLatency, type LatencyBaseline, type LatencyVerdict } from "./latency.ts";
 import { runSetupStep, SetupStepError, type SetupStepRuntime } from "./setupStep.ts";
 
@@ -99,6 +101,10 @@ export interface CheckOutcome {
   timings: PhaseTimings | null;
   /** "Is it me or them?" verdict for bad checks; filled in by the service layer. */
   diagnosis: Diagnosis | null;
+  /** Deprecation/Sunset announced in the response headers (null: none, or no response). */
+  deprecation: DeprecationNotice | null;
+  /** Counts per field (present / null / empty), never values; for value drift. */
+  valueStats: ValueStats | null;
   startedAt: Date;
   finishedAt: Date;
 }
@@ -140,6 +146,8 @@ export async function runCheck(target: CheckTarget, deps: CheckDependencies): Pr
     latency: null,
     timings: null,
     diagnosis: null,
+    deprecation: null,
+    valueStats: null,
     startedAt,
     finishedAt: startedAt,
   };
@@ -204,6 +212,7 @@ export async function runCheck(target: CheckTarget, deps: CheckDependencies): Pr
   outcome.latencyMs = res.latencyMs;
   outcome.ttfbMs = res.ttfbMs;
   outcome.timings = res.timings ?? null;
+  outcome.deprecation = parseDeprecation(res.headers);
   outcome.responseBytes = res.body.length;
   outcome.finalUrl = res.finalUrl;
   const contentTypeHeader = res.headers["content-type"] ?? null;
@@ -232,6 +241,7 @@ export async function runCheck(target: CheckTarget, deps: CheckDependencies): Pr
       return finish("failed", "invalid_json", `Response body is not valid JSON: ${(err as Error).message}`);
     }
     outcome.observedSchema = inferSchema(body);
+    outcome.valueStats = computeValueStats(body);
   }
 
   // ---- 5. OpenAPI contract

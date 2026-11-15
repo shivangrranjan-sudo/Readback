@@ -31,6 +31,8 @@ export const SCENARIOS = {
   invalid_json: "Malformed JSON body",
   slow: "Valid response after a 1.5 second delay (latency spike)",
   timeout: "Never responds within a reasonable time (30s)",
+  deprecated: "Valid response, but the headers announce a deprecation and a shutdown in 30 days",
+  empty_roles: "`roles` is always an empty list (same shape, different values)",
 } as const;
 
 export type Scenario = keyof typeof SCENARIOS;
@@ -116,6 +118,13 @@ export function createDemoApp(opts: { slowMs?: number; timeoutMs?: number } = {}
       case "timeout":
         await delay(hangMs);
         return void res.json(user);
+      case "deprecated":
+        res.setHeader("deprecation", "@1767225600"); // 1 Jan 2026 (RFC 9745 date)
+        res.setHeader("sunset", new Date(Date.now() + 30 * 86_400_000).toUTCString());
+        res.setHeader("link", '<https://demo.example/docs/migrate-to-v2>; rel="deprecation"; type="text/html"');
+        return void res.json(user);
+      case "empty_roles":
+        return void res.json({ ...user, roles: [] });
     }
   });
 

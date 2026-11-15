@@ -5,6 +5,7 @@ import { ActivityFeed } from "../components/ActivityFeed.tsx";
 import { FleetTimeline } from "../components/FleetTimeline.tsx";
 import { GetStarted } from "../components/GetStarted.tsx";
 import { Sparkline } from "../components/Sparkline.tsx";
+import { SunsetTag } from "../components/Signals.tsx";
 import { duration, ErrorBox, Skeleton, spanText, StatusBadge, timeAgo, timeUntil, useData, useNow } from "../lib.tsx";
 import { toast } from "../toast.tsx";
 import { ContractArt, EmptyState, Facts, PageHeader } from "../ui.tsx";
@@ -158,6 +159,7 @@ function MonitorRow({ m, now }: { m: DashboardMonitor; now: number }) {
             <span className="row-name">{m.name}</span>
             <span className="visually-hidden">, {stateLabel}</span>
             {m.openDrifts > 0 && <span className="pill pill-warning">{m.openDrifts} drift{m.openDrifts > 1 ? "s" : ""}</span>}
+            <SunsetTag notice={m.deprecation} />
             {m.hasSpec && <span className="pill">OpenAPI</span>}
             {state === "maintenance" && <span className="pill pill-accent">maintenance</span>}
             {state === "paused" && <span className="pill">paused</span>}
@@ -231,6 +233,7 @@ function MonitorCard({ m, now }: { m: DashboardMonitor; now: number }) {
         <span className="spacer" />
         {m.hasSpec && <span className="pill">OpenAPI</span>}
         {m.openDrifts > 0 && <span className="pill pill-warning">{m.openDrifts} drift{m.openDrifts > 1 ? "s" : ""}</span>}
+        <SunsetTag notice={m.deprecation} />
         {m.inMaintenance && <span className="pill pill-accent">maintenance</span>}
       </div>
     </a>

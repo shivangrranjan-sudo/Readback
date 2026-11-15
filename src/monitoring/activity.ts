@@ -9,6 +9,8 @@
  *   maintenance.started     a window that has begun (past or ongoing)
  *   monitor.created
  *   observer.gap            Readback itself wasn't running for a while
+ *   deprecation.announced   an API announced a deprecation or shutdown date (headers)
+ *   value_drift.detected    a field started (or stopped) arriving null or empty
  *
  * Like the rest of the API it returns names and our own titles, never
  * response bodies or credentials.
@@ -24,7 +26,9 @@ export type ActivityType =
   | "alert.failed"
   | "maintenance.started"
   | "monitor.created"
-  | "observer.gap";
+  | "observer.gap"
+  | "deprecation.announced"
+  | "value_drift.detected";
 
 export interface ActivityItem {
   type: ActivityType;
@@ -70,6 +74,12 @@ export async function listActivity(db: Queryable, limit = 30): Promise<ActivityI
        SELECT 'observer.gap', g.ended_at, NULL, NULL, NULL, NULL, g.source,
               round(extract(epoch FROM g.ended_at - g.started_at))::bigint::text
          FROM observation_gaps g
+       UNION ALL
+       SELECT 'deprecation.announced', n.first_seen_at, m.id, m.name, NULL, NULL, n.notice->>'link', n.notice->>'sunset'
+         FROM deprecation_notices n JOIN monitors m ON m.id = n.monitor_id
+       UNION ALL
+       SELECT 'value_drift.detected', v.first_seen_at, m.id, m.name, NULL, NULL, v.path, v.kind
+         FROM value_drifts v JOIN monitors m ON m.id = v.monitor_id
      ) a
      WHERE a.at IS NOT NULL
      ORDER BY a.at DESC, a.type

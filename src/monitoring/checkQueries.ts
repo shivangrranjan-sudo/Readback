@@ -83,7 +83,7 @@ export async function latencyOverview(db: Queryable, monitorId: number, points =
 
 export async function dashboardSummary(db: Queryable) {
   const r = await db.query<{ id: number; enabled: boolean; intervalSeconds: number; createdAt: Date }>(
-    `SELECT m.id, m.name, m.url, m.method, m.enabled, m.created_at AS "createdAt", m.last_status AS "lastStatus", m.last_checked_at AS "lastCheckedAt",
+    `SELECT m.id, m.name, m.url, m.method, m.enabled, m.created_at AS "createdAt", m.deprecation, m.last_status AS "lastStatus", m.last_checked_at AS "lastCheckedAt",
             m.interval_seconds AS "intervalSeconds", m.openapi_spec_id IS NOT NULL AS "hasSpec",
             (SELECT latency_ms FROM checks c WHERE c.monitor_id = m.id ORDER BY c.id DESC LIMIT 1) AS "lastLatencyMs",
             (SELECT json_build_object('id', i.id, 'category', i.category, 'title', i.title, 'openedAt', i.opened_at)

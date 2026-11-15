@@ -13,6 +13,7 @@ import {
 import { LatencyTrendChart, OutcomeChart } from "../components/HistoryCharts.tsx";
 import { ChangeList, CheckView, SchemaTree } from "../components/CheckView.tsx";
 import { VerdictTag } from "../components/Diagnosis.tsx";
+import { DeprecationNoticeBox, ValueChanges } from "../components/Signals.tsx";
 import { LatencyChart, type LatencyPoint } from "../components/LatencyChart.tsx";
 import { Pause, Pencil, Play, RefreshCw, Wrench } from "lucide-react";
 import { duration, ErrorBox, fmtTime, humanize, navigate, Skeleton, StatusBadge, timeAgo, timeUntil, useData, useNow } from "../lib.tsx";
@@ -132,6 +133,7 @@ export function MonitorDetail({ id }: { id: number }) {
         onChange={() => { setMaintenanceOpen(false); reloadWindows(); reloadMonitor(); }}
         onError={setActionError}
       />
+      <DeprecationNoticeBox notice={mon.deprecation} />
       {stats && (
         <div style={{ margin: "4px 0 22px" }}>
           <Facts
@@ -274,6 +276,7 @@ function SchemaTab({ id, driftEnabled }: { id: number; driftEnabled: boolean }) 
   return (
     <div className="grid cols-2" style={{ alignItems: "start" }}>
       <div className="stack">
+        <ValueChanges monitorId={id} />
         <div className="card">
           <h2>Changes awaiting review ({open.length})</h2>
           <ErrorBox error={err} />

@@ -23,6 +23,8 @@ import { runCheck, type CheckOutcome } from "./checkRunner.ts";
 import { computeBaseline } from "./latency.ts";
 import { diagnose, needsProbe, RESUME_WARMUP_SECONDS, slowestPhase, typicalTimings, type Diagnosis, type TypicalTimings } from "./diagnosis.ts";
 import type { PhaseTimings } from "./httpClient.ts";
+import { deprecationFingerprint } from "../contract/deprecation.ts";
+import { detectValueDrift, DEFAULT_VALUE_DRIFT, type ValueStats } from "../contract/valueStats.ts";
 
 export type CheckTrigger = "manual" | "scheduled";
 
@@ -281,6 +283,8 @@ function emptyOutcome(now: Date): CheckOutcome {
     latency: null,
     timings: null,
     diagnosis: null,
+    deprecation: null,
+    valueStats: null,
     startedAt: now,
     finishedAt: now,
   };
@@ -308,9 +312,9 @@ async function persistOutcome(
     const inserted = await tx.query<{ id: number }>(
       `INSERT INTO checks (monitor_id, trigger, status, failure_kind, error_message, http_status, latency_ms, ttfb_ms,
          content_type, response_bytes, final_url, attempts, assertion_results, contract_issues, schema_changes,
-         observed_schema, latency, baseline_id, started_at, finished_at, in_maintenance, timings, diagnosis)
+         observed_schema, latency, baseline_id, started_at, finished_at, in_maintenance, timings, diagnosis, value_stats)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14::jsonb,$15::jsonb,$16::jsonb,$17::jsonb,$18,$19,$20,$21,
-               $22::jsonb,$23::jsonb)
+               $22::jsonb,$23::jsonb,$24::jsonb)
        RETURNING id`,
       [
         monitor.id, trigger, outcome.status, outcome.failureKind, outcome.errorMessage, outcome.httpStatus,
@@ -321,9 +325,23 @@ async function persistOutcome(
         outcome.startedAt, outcome.finishedAt, maintenance !== null,
         outcome.timings ? JSON.stringify(outcome.timings) : null,
         outcome.diagnosis ? JSON.stringify(outcome.diagnosis) : null,
+        outcome.valueStats ? JSON.stringify(outcome.valueStats) : null,
       ],
     );
     const checkId = inserted.rows[0]!.id;
+
+    // Deprecation/Sunset: keep the latest announcement on the monitor (cleared
+    // when a response no longer carries one) and record each new one once.
+    if (outcome.httpStatus !== null) {
+      await tx.query("UPDATE monitors SET deprecation = $2::jsonb WHERE id = $1", [monitor.id, outcome.deprecation ? JSON.stringify(outcome.deprecation) : null]);
+      if (outcome.deprecation) {
+        await tx.query(
+          `INSERT INTO deprecation_notices (monitor_id, fingerprint, notice) VALUES ($1, $2, $3::jsonb)
+           ON CONFLICT (monitor_id, fingerprint) DO UPDATE SET last_seen_at = now()`,
+          [monitor.id, deprecationFingerprint(outcome.deprecation), JSON.stringify(outcome.deprecation)],
+        );
+      }
+    }
 
     // During planned maintenance the API is expected to misbehave: record the
     // check, but don't let it touch incidents, streaks, baselines or drift.
@@ -351,6 +369,8 @@ async function persistOutcome(
         await learnFromObservation(tx, monitor.id, outcome.observedSchema, monitor.baselineSamples);
       }
     }
+
+    if (outcome.valueStats && outcome.status !== "failed") await updateValueDrift(tx, monitor.id, checkId);
 
     // Opt-in: a failure blamed on our own connection is recorded but doesn't
     // count towards incidents (it says nothing about the API). The next check
@@ -382,4 +402,38 @@ async function persistOutcome(
     }
     return { checkId, outcome, transition, maintenanceWindowId: null };
   });
+}
+
+/**
+ * Value drift (valueStats.ts): compare the latest checks' value counts with
+ * the ones before; open a finding when a field starts arriving null or empty,
+ * and resolve it once that stops. Informational: never fails a check.
+ */
+async function updateValueDrift(tx: Queryable, monitorId: number, checkId: number): Promise<void> {
+  const r = await tx.query<{ value_stats: ValueStats }>(
+    `SELECT value_stats FROM checks
+      WHERE monitor_id = $1 AND status <> 'failed' AND NOT in_maintenance AND value_stats IS NOT NULL
+      ORDER BY id DESC LIMIT $2`,
+    [monitorId, DEFAULT_VALUE_DRIFT.recent + 50],
+  );
+  const { findings, recentRate } = detectValueDrift(r.rows.map((x) => x.value_stats));
+  for (const f of findings) {
+    await tx.query(
+      `INSERT INTO value_drifts (monitor_id, path, kind, before_rate, after_rate, first_check_id)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT (monitor_id, path, kind) WHERE status = 'open'
+       DO UPDATE SET after_rate = EXCLUDED.after_rate, last_seen_at = now()`,
+      [monitorId, f.path, f.kind, f.beforeRate, f.afterRate, checkId],
+    );
+  }
+  const open = await tx.query<{ id: number; path: string; kind: "became_null" | "became_empty" }>(
+    "SELECT id, path, kind FROM value_drifts WHERE monitor_id = $1 AND status = 'open'",
+    [monitorId],
+  );
+  for (const o of open.rows) {
+    const rate = recentRate(o.path, o.kind);
+    if (rate !== null && rate <= DEFAULT_VALUE_DRIFT.recoveredRate) {
+      await tx.query("UPDATE value_drifts SET status = 'resolved', resolved_at = now(), after_rate = $2 WHERE id = $1", [o.id, rate]);
+    }
+  }
 }

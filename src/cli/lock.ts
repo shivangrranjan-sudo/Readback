@@ -43,6 +43,7 @@ import { parsePath } from "../contract/path.ts";
 import { diffSchemas, mergeSchemas, type SchemaChange, type SchemaNode } from "../contract/schemaInference.ts";
 import { DEFAULT_TYPES_FILE, generateTypes, typeNameOf } from "../contract/typegen.ts";
 import { scanUsage, UsageScanError } from "../contract/usage.ts";
+import { daysUntilSunset, describeDeprecation, type DeprecationNotice } from "../contract/deprecation.ts";
 import type { MonitorContract } from "../drift/contracts.ts";
 import { runCheck, type CheckOutcome } from "../monitoring/checkRunner.ts";
 import type { SetupStepRuntime } from "../monitoring/setupStep.ts";
@@ -79,6 +80,7 @@ export const LOCK_USAGE = `Contract lockfile (default file: ${DEFAULT_LOCKFILE})
       --token-env <NAME>         variable holding the server's API token (default: READBACK_API_TOKEN)
   readback lock verify [key...]                call each API; fail on breaking changes
       --fail-on <breaking|any>   any = also fail on non-breaking changes (default: breaking)
+      --fail-on-sunset <days>    also fail when an API announces it stops working within this many days
       --format <text|json>       output format (default: text)
   readback lock update [key...]                record each API's current shape
       --samples <n>              responses to learn from (default: 3)
@@ -487,15 +489,19 @@ interface VerifyResult {
   latencyMs: number | null;
   changes: SchemaChange[];
   contractIssues: CheckOutcome["contractIssues"];
+  /** Deprecation/Sunset headers on the response, if any. */
+  deprecation: DeprecationNotice | null;
 }
 
 async function verifyCommand(args: string[], io: CliIo): Promise<number> {
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
-    options: { ...commonOptions(), "fail-on": { type: "string", default: "breaking" }, format: { type: "string", default: "text" } },
+    options: { ...commonOptions(), "fail-on": { type: "string", default: "breaking" }, format: { type: "string", default: "text" }, "fail-on-sunset": { type: "string" } },
   });
   const failOn = oneOf("--fail-on", values["fail-on"], ["breaking", "any"] as const);
+  const sunsetDays = values["fail-on-sunset"] === undefined ? null : Number(values["fail-on-sunset"]);
+  if (sunsetDays !== null && (!Number.isInteger(sunsetDays) || sunsetDays < 0 || sunsetDays > 3650)) throw new UsageError("--fail-on-sunset must be a whole number of days (0-3650)");
   const format = oneOf("--format", values.format, ["text", "json"] as const);
   const file = values.lockfile!;
   const lock = readLockfile(io, file);
@@ -524,12 +530,19 @@ async function verifyCommand(args: string[], io: CliIo): Promise<number> {
       latencyMs: o.latencyMs,
       changes: o.schemaChanges,
       contractIssues: o.contractIssues.filter((i) => i.severity !== "info"),
+      deprecation: o.deprecation,
     });
   }
+  const sunsetSoon = (r: VerifyResult) => {
+    if (sunsetDays === null || !r.deprecation) return false;
+    const days = daysUntilSunset(r.deprecation);
+    return days !== null && days <= sunsetDays;
+  };
 
   const count = (s: VerifyStatus) => results.filter((r) => r.status === s).length;
   const summary = { ok: count("ok"), changed: count("changed"), broken: count("broken"), error: count("error") };
-  const failed = summary.broken + summary.error > 0 || (failOn === "any" && summary.changed > 0);
+  const sunsetting = results.filter(sunsetSoon).length;
+  const failed = summary.broken + summary.error > 0 || (failOn === "any" && summary.changed > 0) || sunsetting > 0;
 
   if (format === "json") {
     io.out(JSON.stringify({ ok: !failed, lockfile: file, summary, results }, null, 2));
@@ -551,10 +564,16 @@ async function verifyCommand(args: string[], io: CliIo): Promise<number> {
       if (lines.length > 20) io.out(`           ...and ${lines.length - 20} more`);
       io.out(`           If this is the API's new normal: readback lock update ${r.key}, then readback types`);
     }
+    if (r.deprecation) {
+      io.out(`  ${sunsetSoon(r) ? "SUNSET " : "NOTICE "}  ${describeDeprecation(r.deprecation)}${r.deprecation.link ? ` See ${r.deprecation.link}` : ""}`);
+    }
   }
   io.out("");
-  io.out(`${summary.ok} ok, ${summary.changed} changed, ${summary.broken} broken, ${summary.error} could not be verified`);
-  io.out(failed ? `FAILED: ${file} no longer describes what these APIs return.` : "OK");
+  const announced = results.filter((r) => r.deprecation).length;
+  io.out(`${summary.ok} ok, ${summary.changed} changed, ${summary.broken} broken, ${summary.error} could not be verified${announced ? `, ${announced} announced a deprecation` : ""}`);
+  if (sunsetting > 0) io.out(`FAILED: ${sunsetting} API${sunsetting === 1 ? "" : "s"} stop${sunsetting === 1 ? "s" : ""} working within ${sunsetDays} days (--fail-on-sunset).`);
+  if (summary.broken + summary.error > 0 || (failOn === "any" && summary.changed > 0)) io.out(`FAILED: ${file} no longer describes what these APIs return.`);
+  else if (!failed) io.out("OK");
   return failed ? EXIT_CONTRACT_BROKEN : EXIT_OK;
 }
 

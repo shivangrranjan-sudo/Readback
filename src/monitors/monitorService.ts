@@ -1,4 +1,5 @@
 import dns from "node:dns/promises";
+import type { DeprecationNotice } from "../contract/deprecation.ts";
 import type { AppContext } from "../context.ts";
 import type { Assertion } from "../contract/assertions.ts";
 import { findOperation } from "../contract/openapi.ts";
@@ -49,6 +50,8 @@ export interface Monitor {
   consumedPaths: string[];
   setupStep: SetupStepPublic | null;
   setupSecretEncrypted: string | null;
+  /** Latest Deprecation/Sunset announcement from the API's response headers. */
+  deprecation: DeprecationNotice | null;
   baselineSamples: number;
   intervalSeconds: number;
   timeoutMs: number;
@@ -86,6 +89,7 @@ interface MonitorRow {
   consumed_paths: string[];
   setup_step: SetupStepPublic | null;
   setup_secret_encrypted: string | null;
+  deprecation: DeprecationNotice | null;
   baseline_samples: number;
   interval_seconds: number;
   timeout_ms: number;
@@ -123,6 +127,7 @@ export function mapMonitor(r: MonitorRow): Monitor {
     consumedPaths: r.consumed_paths,
     setupStep: r.setup_step,
     setupSecretEncrypted: r.setup_secret_encrypted,
+    deprecation: r.deprecation ?? null,
     baselineSamples: r.baseline_samples,
     intervalSeconds: r.interval_seconds,
     timeoutMs: r.timeout_ms,

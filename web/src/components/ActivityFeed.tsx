@@ -28,6 +28,12 @@ function describe(item: ActivityItem): { tone: Tone; text: string; href: string 
       return { tone: "neutral", text: `Maintenance started${item.title ? `: ${item.title}` : ""}`, href: "#/maintenance" };
     case "monitor.created":
       return { tone: "neutral", text: "Monitor created", href: monitorHref };
+    case "deprecation.announced": {
+      const date = item.detail ? new Date(item.detail).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" }) : null;
+      return { tone: "warning", text: date ? `Announced it stops working on ${date}` : "Marked as deprecated by the API", href: monitorHref };
+    }
+    case "value_drift.detected":
+      return { tone: "warning", text: `${item.title ?? "A field"} started arriving ${item.detail === "became_null" ? "null" : "empty"}`, href: monitorHref };
     case "observer.gap": {
       const secs = Number(item.detail);
       const length = Number.isFinite(secs) ? ` for ${spanText(secs)}` : "";
