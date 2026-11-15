@@ -3,6 +3,7 @@ import { notFound } from "../lib/errors.ts";
 import { getMonitor } from "../monitors/monitorService.ts";
 import { latencySamples } from "./checkService.ts";
 import { computeBaseline, DEFAULT_LATENCY_CONFIG, evaluateLatency } from "./latency.ts";
+import { gapsBetween, monitorCoverage } from "./coverage.ts";
 
 const CHECK_COLUMNS = `
   id, monitor_id AS "monitorId", trigger, status, failure_kind AS "failureKind", error_message AS "errorMessage",
@@ -73,8 +74,8 @@ export async function latencyOverview(db: Queryable, monitorId: number, points =
 }
 
 export async function dashboardSummary(db: Queryable) {
-  const r = await db.query(
-    `SELECT m.id, m.name, m.url, m.method, m.enabled, m.last_status AS "lastStatus", m.last_checked_at AS "lastCheckedAt",
+  const r = await db.query<{ id: number; enabled: boolean; intervalSeconds: number; createdAt: Date }>(
+    `SELECT m.id, m.name, m.url, m.method, m.enabled, m.created_at AS "createdAt", m.last_status AS "lastStatus", m.last_checked_at AS "lastCheckedAt",
             m.interval_seconds AS "intervalSeconds", m.openapi_spec_id IS NOT NULL AS "hasSpec",
             (SELECT latency_ms FROM checks c WHERE c.monitor_id = m.id ORDER BY c.id DESC LIMIT 1) AS "lastLatencyMs",
             (SELECT json_build_object('id', i.id, 'category', i.category, 'title', i.title, 'openedAt', i.opened_at)
@@ -100,7 +101,15 @@ export async function dashboardSummary(db: Queryable) {
        ) u
       ORDER BY m.id`,
   );
-  return r.rows;
+  // Uptime only counts checks that ran. Coverage says how much of the day
+  // that was: "100% up" over a day Readback watched for 6 hours isn't 100%.
+  const to = new Date();
+  const from = new Date(to.getTime() - 24 * 3_600_000);
+  const gaps = await gapsBetween(db, from, to);
+  return r.rows.map((m) => {
+    const c = monitorCoverage(gaps, m, from, to);
+    return { ...m, coverage24h: c.coveragePct, missedChecks24h: c.missedChecks };
+  });
 }
 
 /**
@@ -123,5 +132,8 @@ export async function fleetTimeline(db: Queryable, minutes = 60, cap = 5000) {
     [window, cap],
   );
   const now = new Date();
-  return { from: new Date(now.getTime() - window * 60_000), to: now, minutes: window, truncated: r.rows.length === cap, checks: r.rows };
+  const from = new Date(now.getTime() - window * 60_000);
+  // Periods nobody was watching, drawn across every lane.
+  const gaps = await gapsBetween(db, from, now);
+  return { from, to: now, minutes: window, truncated: r.rows.length === cap, checks: r.rows, gaps };
 }

@@ -2,6 +2,7 @@ import type { Queryable } from "../db/database.ts";
 import { notFound } from "../lib/errors.ts";
 import type { CheckStatus, FailureKind } from "../monitoring/checkRunner.ts";
 import { enqueueIncidentNotifications } from "../notifications/outbox.ts";
+import { gapsBetween } from "../monitoring/coverage.ts";
 import { decideIncidentTransition, incidentTitle, type IncidentAction } from "./transitions.ts";
 
 export interface Incident {
@@ -225,5 +226,12 @@ export async function getIncidentDetail(db: Queryable, id: number) {
       WHERE n.incident_id = $1 ORDER BY n.id`,
     [id],
   );
-  return { incident, events: events.rows, evidence: evidence.rows, notifications: notifications.rows };
+  // Periods Readback wasn't running, during the incident or just before it
+  // opened: the problem may have started (or ended) earlier than recorded.
+  const blindSpots = await gapsBetween(
+    db,
+    new Date(incident.openedAt.getTime() - 10 * 60_000),
+    incident.resolvedAt ?? new Date(),
+  );
+  return { incident, events: events.rows, evidence: evidence.rows, notifications: notifications.rows, blindSpots };
 }

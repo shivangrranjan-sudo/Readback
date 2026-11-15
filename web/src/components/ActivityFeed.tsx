@@ -1,5 +1,5 @@
 import { api, type ActivityItem } from "../api.ts";
-import { humanize, Skeleton, timeAgo, useData } from "../lib.tsx";
+import { humanize, Skeleton, spanText, timeAgo, useData } from "../lib.tsx";
 
 type Tone = "critical" | "good" | "warning" | "accent" | "neutral";
 
@@ -28,6 +28,11 @@ function describe(item: ActivityItem): { tone: Tone; text: string; href: string 
       return { tone: "neutral", text: `Maintenance started${item.title ? `: ${item.title}` : ""}`, href: "#/maintenance" };
     case "monitor.created":
       return { tone: "neutral", text: "Monitor created", href: monitorHref };
+    case "observer.gap": {
+      const secs = Number(item.detail);
+      const length = Number.isFinite(secs) ? ` for ${spanText(secs)}` : "";
+      return { tone: "warning", text: `Readback wasn't running${length}; nothing was checked`, href: "#/system" };
+    }
     default:
       return { tone: "neutral", text: humanize(item.type), href: monitor ? monitorHref : null };
   }
@@ -62,7 +67,7 @@ export function ActivityFeed({ limit = 25 }: { limit?: number }) {
                 <span className={`activity-dot ${d.tone}`} aria-hidden="true" />
                 <span className="activity-text">
                   <span>{d.text}</span>
-                  <span className="activity-meta"><span>{item.monitorName ?? "All monitors"}</span><span>{timeAgo(item.at)}</span></span>
+                  <span className="activity-meta"><span>{item.monitorName ?? (item.type === "observer.gap" ? "Readback" : "All monitors")}</span><span>{timeAgo(item.at)}</span></span>
                 </span>
               </>
             );

@@ -80,6 +80,54 @@ export function duration(fromIso: string, toIso: string | null): string {
   return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
 }
 
+/** Midnight (local time) at the start of the day containing `t`. */
+export function startOfDay(t: number): number {
+  const d = new Date(t);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
+/** "Today", "Yesterday", or a short date such as "Thu 13 Nov", relative to `now`. */
+export function dayName(t: number, now = Date.now()): string {
+  // Rounded, because a day with a daylight-saving change is 23 or 25 hours long.
+  const days = Math.round((startOfDay(now) - startOfDay(t)) / 86_400_000);
+  if (days === 0) return "Today";
+  if (days === 1) return "Yesterday";
+  return new Date(t).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+}
+
+/** Clock time only: "09:25" (or "9:25 AM", following the browser's locale). */
+export const clockTime = (t: number, withSeconds = false) =>
+  new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", ...(withSeconds ? { second: "2-digit" } : {}) });
+
+/** A moment with its day, so times from different days can't be confused: "Yesterday, 23:42". */
+export const dayTime = (t: number, withSeconds = false, now = Date.now()) => `${dayName(t, now)}, ${clockTime(t, withSeconds)}`;
+
+/** Compact for tables: the time alone when it's today, with the day otherwise. */
+export function shortWhen(iso: string, withSeconds = true): string {
+  const t = new Date(iso).getTime();
+  return startOfDay(t) === startOfDay(Date.now()) ? clockTime(t, withSeconds) : dayTime(t, withSeconds);
+}
+
+/**
+ * A time range in words, naming each day once:
+ * "Today, 00:22 to 09:25", "Yesterday, 23:50 to today, 09:25".
+ */
+export function timeRange(from: number, to: number | null, now = Date.now()): string {
+  if (to === null) return `${dayTime(from, false, now)} to now`;
+  const end = startOfDay(from) === startOfDay(to) ? clockTime(to) : dayTime(to, false, now).replace(/^(Today|Yesterday)/, (w) => w.toLowerCase());
+  return `${dayTime(from, false, now)} to ${end}`;
+}
+
+/** A length of time in words: "45s", "12m", "9h 12m", "3d 4h". */
+export function spanText(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds));
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.round(s / 60)}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h${s % 3600 >= 60 ? ` ${Math.floor((s % 3600) / 60)}m` : ""}`;
+  return `${Math.floor(s / 86400)}d${s % 86400 >= 3600 ? ` ${Math.floor((s % 86400) / 3600)}h` : ""}`;
+}
+
 export const humanize = (kind: string | null | undefined) => (kind ? kind.replace(/_/g, " ") : "");
 
 const ICONS = {

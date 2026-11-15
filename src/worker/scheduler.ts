@@ -11,6 +11,9 @@
  *   2. Execute claimed checks with bounded concurrency.
  *   3. Kick off delivery of pending notifications (in the background, so a
  *      slow receiver never delays the next claim).
+ * Before claiming, the worker refreshes the shared heartbeat (every
+ * HEARTBEAT_INTERVAL_MS); a heartbeat that had gone stale means nobody was
+ * watching, and that period is recorded as an observation gap (coverage.ts).
  * Rollups and retention run on their own hourly timer, outside this loop.
  *
  * Why not BullMQ/Redis? At this scale Postgres already gives us everything a
@@ -22,6 +25,7 @@ import type { AppContext } from "../context.ts";
 import { dispatchDueNotifications } from "../notifications/dispatcher.ts";
 import { executeMonitorCheck, leaseSecondsSql } from "../monitoring/checkService.ts";
 import { runRetention } from "../maintenance/retention.ts";
+import { HEARTBEAT_INTERVAL_MS, recordHeartbeat } from "../monitoring/coverage.ts";
 
 export async function claimDueMonitors(ctx: AppContext, limit: number): Promise<number[]> {
   if (limit <= 0) return [];
@@ -68,6 +72,7 @@ export function startWorker(ctx: AppContext, opts: WorkerOptions): Worker {
   let maintaining: Promise<void> | null = null;
   let maintenanceTimer: NodeJS.Timeout | null = null;
   const maintenanceEvery = opts.maintenanceIntervalMs ?? 3_600_000;
+  let lastHeartbeat = 0;
   const log = ctx.logger.child({ component: "worker" });
 
   const runOne = (monitorId: number) => {
@@ -105,7 +110,26 @@ export function startWorker(ctx: AppContext, opts: WorkerOptions): Worker {
     return maintaining;
   };
 
+  const heartbeat = async () => {
+    if (Date.now() - lastHeartbeat < HEARTBEAT_INTERVAL_MS) return;
+    try {
+      const gap = await recordHeartbeat(ctx.db);
+      lastHeartbeat = Date.now();
+      if (gap) {
+        log.warn("monitoring was not running; recorded an observation gap", {
+          from: gap.startedAt,
+          to: gap.endedAt,
+          seconds: gap.durationSeconds,
+        });
+      }
+    } catch (err) {
+      log.error("heartbeat failed", { error: err });
+    }
+  };
+
   const tick = async () => {
+    // First, so a gap is on record before the catch-up checks that follow it.
+    await heartbeat();
     try {
       const ids = await claimDueMonitors(ctx, opts.concurrency - inFlight.size);
       ids.forEach(runOne);

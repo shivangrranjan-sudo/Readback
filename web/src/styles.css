@@ -366,9 +366,9 @@ kbd {
 .timeline-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
 .timeline-head h2 { margin: 0; }
 .timeline-legend { display: flex; gap: 14px; font-size: 12px; color: var(--text-muted); }
-.timeline-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.timeline-legend span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .timeline-legend i { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
-.lanes { position: relative; }
+.lanes { position: relative; --lane-offset: calc(168px + 12px); }
 .lane { display: grid; grid-template-columns: 168px minmax(0, 1fr); align-items: center; gap: 12px; height: 26px; }
 .lane-name { font-size: 13px; font-weight: 500; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lane-name:hover { color: var(--text-primary); }
@@ -379,8 +379,48 @@ kbd {
 .axis-labels span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
 .axis-labels span:last-child { transform: translateX(-100%); }
 .axis-labels span:first-child { transform: none; }
+/* Day names under the axis: the start of each day, beside its midnight line. */
+.axis-days { position: relative; height: 16px; margin-top: 1px; font-size: 11.5px; font-weight: 500; color: var(--text-secondary); }
+.axis-days span { position: absolute; white-space: nowrap; padding-left: 5px; border-left: 1px dashed var(--border-strong); line-height: 14px; }
+.axis-days span.start { border-left: 0; padding-left: 0; }
+.axis-days span.end { transform: translateX(-100%); padding: 0 5px 0 0; border-left: 0; border-right: 1px dashed var(--border-strong); }
+.day-line { stroke: var(--border-strong); stroke-width: 1; stroke-dasharray: 2 3; }
 .timeline-cursor { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--text-muted); opacity: 0.5; pointer-events: none; }
 .timeline-tip { position: absolute; z-index: 5; pointer-events: none; transform: translate(-50%, -100%); margin-top: -8px; }
+
+/* Periods Readback itself wasn't running: hatched, so "no ticks" never reads as "all fine". */
+.gap-hatch-bg { fill: color-mix(in srgb, var(--text-muted) 8%, transparent); }
+.gap-hatch-line { stroke: color-mix(in srgb, var(--text-muted) 38%, transparent); }
+.timeline-legend i.gap { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--text-muted) 60%, transparent) 0 2px, transparent 2px 4px); }
+.unwatched { color: var(--warning-text); }
+.warning-text { color: var(--warning-text); }
+
+.notice {
+  border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent); border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--warning) 7%, var(--surface-1)); padding: 10px 12px; margin-bottom: 16px; font-size: 13.5px;
+}
+.notice strong { color: var(--warning-text); font-weight: 600; }
+
+/* "While you were away": top-right, stays until dismissed, enters from where it sits. */
+.return-notice {
+  position: fixed; top: 76px; right: 20px; z-index: 95; width: min(360px, calc(100vw - 32px));
+  background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--border-strong);
+  border-radius: var(--radius); box-shadow: var(--shadow-float); padding: 12px 12px 12px 14px;
+  animation: notice-in 280ms var(--ease-out);
+}
+.return-notice.leaving { animation: notice-out 180ms ease-in forwards; }
+.return-notice-head { display: flex; align-items: center; gap: 8px; }
+.return-notice-head svg { width: 16px; height: 16px; color: var(--warning-text); flex: none; }
+.return-notice-head h2 { margin: 0; font-size: 14px; font-weight: 600; flex: 1; }
+.return-notice p { margin: 6px 0 0 24px; font-size: 13px; color: var(--text-secondary); line-height: 1.5; }
+.return-notice-actions { margin: 8px 0 0 24px; font-size: 13px; font-weight: 500; }
+.icon-button { border: 0; background: none; padding: 4px; border-radius: 6px; color: var(--text-muted); display: inline-flex; }
+.icon-button:hover { background: var(--surface-2); color: var(--text-primary); }
+.icon-button svg { width: 16px; height: 16px; }
+@keyframes notice-in { from { opacity: 0; transform: translateY(-8px); } }
+@keyframes notice-out { to { opacity: 0; transform: translateY(-8px); } }
+@media (max-width: 920px) { .return-notice { top: 64px; right: 16px; } }
+
 .tip, .chart-tip {
   background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 6px 9px;
   font-size: 12.5px; box-shadow: var(--shadow-float); white-space: nowrap; line-height: 1.45;
@@ -388,6 +428,7 @@ kbd {
 .tip strong { font-weight: 600; }
 @media (max-width: 640px) {
   .lane, .timeline-axis { grid-template-columns: 92px minmax(0, 1fr); gap: 8px; }
+  .lanes { --lane-offset: calc(92px + 8px); }
 }
 
 /* Monitor list (default view): dense rows in one panel. */
@@ -655,6 +696,8 @@ tr.selected td:first-child { box-shadow: inset 2px 0 0 var(--accent); }
   .palette { animation: fade-in 120ms ease !important; }
   .toast { animation: fade-in 120ms ease !important; }
   .toast.leaving { animation: fade-out 120ms ease forwards !important; }
+  .return-notice { animation: fade-in 120ms ease !important; }
+  .return-notice.leaving { animation: fade-out 120ms ease forwards !important; }
 }
 @media (prefers-reduced-transparency: reduce) {
   .mobile-bar, .action-bar { background: var(--bg); backdrop-filter: none; -webkit-backdrop-filter: none; }

@@ -12,6 +12,7 @@ import { Notifications, Specs } from "./pages/Settings.tsx";
 import { StatusPage } from "./pages/StatusPage.tsx";
 import { System } from "./pages/System.tsx";
 import { ThemeToggle } from "./theme.tsx";
+import { ReturnNotice } from "./components/ReturnNotice.tsx";
 import { Toaster } from "./toast.tsx";
 import { ContractArt } from "./ui.tsx";
 
@@ -230,6 +231,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
 
       <CommandPalette open={paletteOpen} onClose={closePalette} monitors={monitors} onSignOut={onSignOut} />
       <Toaster />
+      <ReturnNotice />
     </div>
   );
 }

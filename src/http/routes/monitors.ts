@@ -7,6 +7,7 @@ import { badRequest } from "../../lib/errors.ts";
 import { dashboardSummary, fleetTimeline, getCheck, latencyOverview, listChecks } from "../../monitoring/checkQueries.ts";
 import { executeMonitorCheck } from "../../monitoring/checkService.ts";
 import { listActivity } from "../../monitoring/activity.ts";
+import { coverageReport } from "../../monitoring/coverage.ts";
 import { monitorHistory } from "../../maintenance/retention.ts";
 import { monitorTestSchema, testMonitorConfig } from "../../monitoring/testRun.ts";
 import { monitorCreateSchema, monitorPatchSchema } from "../../monitors/monitorInput.ts";
@@ -34,6 +35,13 @@ export function monitorRoutes(ctx: AppContext): Router {
     const q = z.object({ minutes: z.coerce.number().int().min(5).max(1440).default(60) }).safeParse(req.query);
     if (!q.success) throw badRequest("Invalid timeline query (minutes 5-1440)");
     res.json(await fleetTimeline(ctx.db, q.data.minutes));
+  });
+
+  // Was Readback watching? Gaps, coverage and the worker's heartbeat.
+  r.get("/coverage", async (req, res) => {
+    const q = z.object({ hours: z.coerce.number().int().min(1).max(2160).default(24) }).safeParse(req.query);
+    if (!q.success) throw badRequest("Invalid coverage query (hours 1-2160)");
+    res.json(await coverageReport(ctx.db, q.data.hours));
   });
 
   // The "Recent activity" feed on the Monitors page.

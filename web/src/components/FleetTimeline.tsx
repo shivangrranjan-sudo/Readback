@@ -6,10 +6,18 @@
  * rather than five separate bugs. Here that reads as one vertical red band.
  * Hovering shows a crosshair across all lanes at that moment, plus the
  * nearest check in the lane under the pointer.
+ *
+ * When the window crosses midnight, a dashed line marks each new day and the
+ * day's name sits under the axis, so "05:07" yesterday and "05:07" today
+ * can't be mistaken for each other. Every tooltip names the day too.
+ *
+ * Hatched bands are periods when Readback itself wasn't running (laptop
+ * asleep, container stopped). No ticks there doesn't mean "fine": it means
+ * nobody was looking, and the band says so.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, type DashboardMonitor } from "../api.ts";
-import { navigate, Skeleton, useData, useNow } from "../lib.tsx";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { api, type DashboardMonitor, type ObservationGap } from "../api.ts";
+import { clockTime, dayName, dayTime, navigate, Skeleton, spanText, startOfDay, timeRange, useData, useNow } from "../lib.tsx";
 
 interface TimelineCheck {
   monitorId: number;
@@ -23,6 +31,7 @@ interface TimelineResponse {
   minutes: number;
   truncated: boolean;
   checks: TimelineCheck[];
+  gaps?: ObservationGap[];
 }
 
 const RANGES = [
@@ -53,8 +62,12 @@ function useWidth(): [(el: HTMLElement | null) => void, number] {
   return [ref, width];
 }
 
-const clock = (t: number, withSeconds = false) =>
-  new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", ...(withSeconds ? { second: "2-digit" } : {}) });
+/** Local midnights strictly inside (from, to], oldest first. */
+function midnightsBetween(from: number, to: number): number[] {
+  const out: number[] = [];
+  for (let m = startOfDay(to); m > from; m = startOfDay(m - 1)) out.unshift(m);
+  return out;
+}
 
 export function FleetTimeline({ monitors }: { monitors: DashboardMonitor[] }) {
   const [minutes, setMinutes] = useState<number>(60);
@@ -64,6 +77,7 @@ export function FleetTimeline({ monitors }: { monitors: DashboardMonitor[] }) {
   const now = useNow(15000);
   const [trackRef, width] = useWidth();
   const [hover, setHover] = useState<{ x: number; monitorId: number; check: TimelineCheck | null } | null>(null);
+  const hatchId = `gap-hatch-${useId().replace(/:/g, "")}`;
 
   const from = now - minutes * 60_000;
   const span = now - from;
@@ -110,11 +124,27 @@ export function FleetTimeline({ monitors }: { monitors: DashboardMonitor[] }) {
     setHover({ x: best ? x(best.at) : px, monitorId, check: best });
   };
 
-  const axis = (width < 420 ? [0, 0.5, 1] : [0, 0.25, 0.5, 0.75, 1]).map((f) => ({ f, label: f === 1 ? "now" : clock(from + span * f) }));
+  const axis = (width < 420 ? [0, 0.5, 1] : [0, 0.25, 0.5, 0.75, 1]).map((f) => ({ f, label: f === 1 ? "now" : clockTime(from + span * f) }));
+  // Day boundaries in the window, and the day names shown under the axis:
+  // the first day at the left edge, then each new day from its midnight line.
+  const midnights = midnightsBetween(from, now);
+  const days = midnights.length === 0 ? [] : [
+    // Left-edge name only if the first midnight isn't right next to it (the labels would overlap).
+    ...((midnights[0]! - from) / span > 0.12 ? [{ f: 0, label: dayName(from, now) }] : []),
+    ...midnights.map((m) => ({ f: (m - from) / span, label: dayName(m, now) })),
+  ];
+  // Gaps clipped to the visible window, in pixels.
+  const gaps = (data?.gaps ?? []).map((g) => {
+    const start = Math.max(new Date(g.startedAt).getTime(), from);
+    const end = Math.min(g.endedAt ? new Date(g.endedAt).getTime() : now, now);
+    return { ...g, start, end, x0: ((start - from) / span) * width, x1: ((end - from) / span) * width };
+  }).filter((g) => g.end > g.start);
+  const unwatchedSeconds = gaps.reduce((n, g) => n + (g.end - g.start) / 1000, 0);
   const total = data?.checks.length ?? 0;
   const failedTotal = data?.checks.filter((c) => c.status === "failed").length ?? 0;
   const hoverTime = hover ? from + (hover.x / Math.max(width, 1)) * span : 0;
   const hoverLaneIndex = hover ? visible.findIndex((l) => l.m.id === hover.monitorId) : -1;
+  const hoverGap = hover && !hover.check ? gaps.find((g) => hoverTime >= g.start && hoverTime <= g.end) : undefined;
 
   return (
     <section className="card timeline-card" aria-labelledby="timeline-title">
@@ -122,6 +152,7 @@ export function FleetTimeline({ monitors }: { monitors: DashboardMonitor[] }) {
         <h2 id="timeline-title">Every check, last {minutes === 60 ? "hour" : minutes === 360 ? "6 hours" : "24 hours"}</h2>
         <span className="small muted">
           {data ? `${total} check${total === 1 ? "" : "s"}${failedTotal ? `, ${failedTotal} failed` : ""}` : ""}
+          {unwatchedSeconds >= 60 && <>, <span className="unwatched">not watching for {spanText(unwatchedSeconds)}</span></>}
         </span>
         <div className="spacer" />
         <div className="timeline-legend" aria-hidden="true">
@@ -129,6 +160,7 @@ export function FleetTimeline({ monitors }: { monitors: DashboardMonitor[] }) {
           <span><i style={{ background: "var(--warning)" }} /> slow</span>
           <span><i style={{ background: "var(--critical)" }} /> failed</span>
           <span><i style={{ background: "var(--accent)", opacity: 0.6 }} /> maintenance</span>
+          {gaps.length > 0 && <span><i className="gap" /> not watching</span>}
         </div>
         <div className="segmented" role="radiogroup" aria-label="Time range">
           {RANGES.map((r) => (
@@ -140,6 +172,16 @@ export function FleetTimeline({ monitors }: { monitors: DashboardMonitor[] }) {
       {!data && <div className="stack" style={{ gap: 8 }}>{[0, 1, 2].map((i) => <Skeleton key={i} height={18} />)}</div>}
 
       {data && lanes.length === 0 && <div className="small muted" style={{ padding: "6px 0 8px" }}>Checks will appear here as they run.</div>}
+
+      {/* One shared hatch pattern for every lane's gap bands. */}
+      <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true">
+        <defs>
+          <pattern id={hatchId} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+            <rect width="6" height="6" className="gap-hatch-bg" />
+            <line x1="0" y1="0" x2="0" y2="6" className="gap-hatch-line" strokeWidth="2" />
+          </pattern>
+        </defs>
+      </svg>
 
       {data && lanes.length > 0 && (
         <div className="lanes" onPointerLeave={() => setHover(null)}>
@@ -157,6 +199,13 @@ export function FleetTimeline({ monitors }: { monitors: DashboardMonitor[] }) {
               >
                 {width > 0 && (
                   <svg className="lane-svg" width={width} height={18} aria-hidden="true">
+                    {midnights.map((m) => {
+                      const mx = Math.round(((m - from) / span) * width) + 0.5;
+                      return <line key={`day-${m}`} className="day-line" x1={mx} x2={mx} y1={-4} y2={22} />;
+                    })}
+                    {gaps.map((g) => (
+                      <rect key={`gap-${g.start}`} x={g.x0} y={0} width={Math.max(g.x1 - g.x0, 2)} height={18} fill={`url(#${hatchId})`} />
+                    ))}
                     {checks.map((c) => {
                       const cx = x(c.at);
                       if (cx < -tickW || cx > width + tickW) return null;
@@ -174,10 +223,10 @@ export function FleetTimeline({ monitors }: { monitors: DashboardMonitor[] }) {
           {hover && width > 0 && (
             <>
               {/* The crosshair spans every lane: what else was happening at this moment? */}
-              <div className="timeline-cursor" style={{ left: `calc(168px + 12px + ${hover.x}px)` }} />
+              <div className="timeline-cursor" style={{ left: `calc(var(--lane-offset) + ${hover.x}px)` }} />
               <div
                 className="timeline-tip"
-                style={{ left: `calc(168px + 12px + ${Math.min(Math.max(hover.x, 90), width - 90)}px)`, top: hoverLaneIndex * 26 }}
+                style={{ left: `calc(var(--lane-offset) + ${Math.min(Math.max(hover.x, 90), width - 90)}px)`, top: hoverLaneIndex * 26 }}
               >
                 <div className="tip">
                   {hover.check ? (
@@ -188,10 +237,16 @@ export function FleetTimeline({ monitors }: { monitors: DashboardMonitor[] }) {
                         {hover.check.status === "degraded" ? "slow" : hover.check.status}
                         {hover.check.latencyMs !== null ? `, ${hover.check.latencyMs} ms` : ""}
                       </div>
-                      <div className="muted">{clock(new Date(hover.check.at).getTime(), true)}</div>
+                      <div className="muted">{dayTime(new Date(hover.check.at).getTime(), true, now)}</div>
+                    </>
+                  ) : hoverGap ? (
+                    <>
+                      <strong>Not watching</strong>
+                      <div>Readback wasn't running{hoverGap.endedAt ? ` for ${spanText(hoverGap.durationSeconds)}` : " (still not running)"}</div>
+                      <div className="muted">{timeRange(hoverGap.start, hoverGap.endedAt ? hoverGap.end : null, now)}</div>
                     </>
                   ) : (
-                    <span className="muted">{clock(hoverTime)}</span>
+                    <span className="muted">{dayTime(hoverTime, false, now)}</span>
                   )}
                 </div>
               </div>
@@ -200,8 +255,17 @@ export function FleetTimeline({ monitors }: { monitors: DashboardMonitor[] }) {
 
           <div className="timeline-axis" aria-hidden="true">
             <span />
-            <div className="axis-labels">
-              {axis.map((a) => <span key={a.f} style={{ left: `${a.f * 100}%` }}>{a.label}</span>)}
+            <div>
+              <div className="axis-labels">
+                {axis.map((a) => <span key={a.f} style={{ left: `${a.f * 100}%` }}>{a.label}</span>)}
+              </div>
+              {days.length > 0 && (
+                <div className="axis-days">
+                  {days.map((d) => (
+                    <span key={d.f} className={d.f === 0 ? "start" : d.f > 0.88 ? "end" : ""} style={{ left: `${d.f * 100}%` }}>{d.label}</span>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
           {lanes.length > MAX_LANES && (

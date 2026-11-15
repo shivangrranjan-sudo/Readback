@@ -8,6 +8,7 @@
  *   alert.delivered / alert.failed
  *   maintenance.started     a window that has begun (past or ongoing)
  *   monitor.created
+ *   observer.gap            Readback itself wasn't running for a while
  *
  * Like the rest of the API it returns names and our own titles, never
  * response bodies or credentials.
@@ -22,7 +23,8 @@ export type ActivityType =
   | "alert.delivered"
   | "alert.failed"
   | "maintenance.started"
-  | "monitor.created";
+  | "monitor.created"
+  | "observer.gap";
 
 export interface ActivityItem {
   type: ActivityType;
@@ -34,7 +36,7 @@ export interface ActivityItem {
   driftId: number | null;
   /** Incident title, drift summary, channel name or maintenance reason, depending on type. */
   title: string | null;
-  /** New category (category_changed), number of changes (drift) or event name (alerts). */
+  /** New category (category_changed), number of changes (drift), event name (alerts) or gap length in seconds. */
   detail: string | null;
 }
 
@@ -64,6 +66,10 @@ export async function listActivity(db: Queryable, limit = 30): Promise<ActivityI
         WHERE w.starts_at <= now()
        UNION ALL
        SELECT 'monitor.created', m.created_at, m.id, m.name, NULL, NULL, NULL, NULL FROM monitors m
+       UNION ALL
+       SELECT 'observer.gap', g.ended_at, NULL, NULL, NULL, NULL, g.source,
+              round(extract(epoch FROM g.ended_at - g.started_at))::bigint::text
+         FROM observation_gaps g
      ) a
      WHERE a.at IS NOT NULL
      ORDER BY a.at DESC, a.type

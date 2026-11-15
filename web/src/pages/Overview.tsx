@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, Download, LayoutGrid, List, Plus, Search, Upload } from "lucide-react";
-import { api, ApiError, apiText, type DashboardMonitor, type ImportResult } from "../api.ts";
+import { api, ApiError, apiText, type CoverageReport, type DashboardMonitor, type ImportResult } from "../api.ts";
 import { ActivityFeed } from "../components/ActivityFeed.tsx";
 import { FleetTimeline } from "../components/FleetTimeline.tsx";
 import { GetStarted } from "../components/GetStarted.tsx";
 import { Sparkline } from "../components/Sparkline.tsx";
-import { duration, ErrorBox, Skeleton, StatusBadge, timeAgo, timeUntil, useData, useNow } from "../lib.tsx";
+import { duration, ErrorBox, Skeleton, spanText, StatusBadge, timeAgo, timeUntil, useData, useNow } from "../lib.tsx";
 import { toast } from "../toast.tsx";
 import { ContractArt, EmptyState, Facts, PageHeader } from "../ui.tsx";
 
@@ -93,7 +93,26 @@ function HealthHeadline({ monitors }: { monitors: DashboardMonitor[] }) {
   );
 }
 
-function OverviewFacts({ monitors }: { monitors: DashboardMonitor[] }) {
+/** Coverage below this is worth pointing out next to an uptime figure. */
+const FULLY_WATCHED = 99.5;
+
+/**
+ * Shown when no worker has checked in recently: everything else on this page
+ * is then a picture of the past, and should say so.
+ */
+function NotRunningBanner({ coverage }: { coverage: CoverageReport | null }) {
+  const o = coverage?.observer;
+  if (!o || o.running) return null;
+  return (
+    <div className="notice" role="status">
+      <strong>Readback isn't checking anything right now.</strong>{" "}
+      The worker last ran {timeAgo(o.lastSeenAt)} ({new Date(o.lastSeenAt).toLocaleString()}), so these results are {spanText((Date.now() - new Date(o.lastSeenAt).getTime()) / 1000)} old.
+      Start it again (for the live stack: <code>npm run live:up</code>) and it will catch up with one check per monitor.
+    </div>
+  );
+}
+
+function OverviewFacts({ monitors, coverage }: { monitors: DashboardMonitor[]; coverage: CoverageReport | null }) {
   const enabled = monitors.filter((m) => m.enabled);
   const incidents = monitors.filter((m) => m.openIncident).length;
   const drifts = monitors.reduce((n, m) => n + m.openDrifts, 0);
@@ -104,6 +123,13 @@ function OverviewFacts({ monitors }: { monitors: DashboardMonitor[] }) {
     <Facts
       items={[
         { label: "Uptime, last 24 h", value: uptime === null ? "—" : pct(uptime) },
+        ...(coverage && coverage.coveragePct !== null
+          ? [{
+              label: "Watched, last 24 h",
+              value: pct(coverage.coveragePct),
+              tone: coverage.coveragePct < FULLY_WATCHED ? ("warning" as const) : undefined,
+            }]
+          : []),
         { label: "Median response", value: latency ?? "—", unit: latency === null ? undefined : "ms" },
         { label: "Open incidents", value: incidents, tone: incidents ? "critical" : undefined },
         { label: "Schema drifts to review", value: drifts, tone: drifts ? "warning" : undefined },
@@ -111,6 +137,13 @@ function OverviewFacts({ monitors }: { monitors: DashboardMonitor[] }) {
       ]}
     />
   );
+}
+
+/** Tooltip explaining what uptime is based on when Readback wasn't always running. */
+function watchedNote(m: DashboardMonitor): string | undefined {
+  if (!m.enabled || m.coverage24h === null || m.coverage24h >= FULLY_WATCHED) return undefined;
+  const missed = m.missedChecks24h > 0 ? ` About ${m.missedChecks24h} scheduled check${m.missedChecks24h === 1 ? "" : "s"} didn't run.` : "";
+  return `Uptime counts only the checks that ran. Readback was running for ${pct(m.coverage24h)} of the last 24 hours.${missed}`;
 }
 
 function MonitorRow({ m, now }: { m: DashboardMonitor; now: number }) {
@@ -141,9 +174,9 @@ function MonitorRow({ m, now }: { m: DashboardMonitor; now: number }) {
         {m.lastLatencyMs !== null ? `${m.lastLatencyMs} ms` : "—"}
         <small>latest</small>
       </div>
-      <div className="row-metric hide-sm">
+      <div className="row-metric hide-sm" title={watchedNote(m)}>
         {m.uptime24h === null ? "—" : pct(m.uptime24h)}
-        <small>24 h</small>
+        <small>{m.enabled && m.coverage24h !== null && m.coverage24h < FULLY_WATCHED ? `${Math.floor(m.coverage24h)}% watched` : "24 h"}</small>
       </div>
       <div className="row-metric row-when hide-sm">
         {m.lastCheckedAt ? timeAgo(m.lastCheckedAt) : "never"}
@@ -178,9 +211,11 @@ function MonitorCard({ m, now }: { m: DashboardMonitor; now: number }) {
           <div className="metric-value">{m.lastLatencyMs !== null ? `${m.lastLatencyMs} ms` : "—"}</div>
           <div className="metric-label">latest</div>
         </div>
-        <div>
+        <div title={watchedNote(m)}>
           <div className="metric-value">{m.uptime24h === null ? "—" : pct(m.uptime24h)}</div>
-          <div className="metric-label">uptime 24 h</div>
+          <div className="metric-label">
+            uptime 24 h{m.enabled && m.coverage24h !== null && m.coverage24h < FULLY_WATCHED ? `, ${Math.floor(m.coverage24h)}% watched` : ""}
+          </div>
         </div>
         <div className="metric-spark"><Sparkline values={m.recentLatencies} /></div>
       </div>
@@ -215,6 +250,7 @@ function LoadingState() {
 
 export function Overview() {
   const [data, error, reload] = useData(() => api<{ monitors: DashboardMonitor[] }>("GET", "/api/dashboard"), [], 5000);
+  const [coverage] = useData(() => api<CoverageReport>("GET", "/api/coverage?hours=24"), [], 15000);
   const monitors = data?.monitors ?? [];
   const now = useNow(1000);
   const [filter, setFilter] = useState<Filter>("all");
@@ -345,6 +381,7 @@ export function Overview() {
 
       <ErrorBox error={error} />
       <ErrorBox error={ioError} />
+      {monitors.length > 0 && <NotRunningBanner coverage={coverage} />}
 
       {plan && (
         <div className="card stack" style={{ marginBottom: 20 }} role="region" aria-label="Import preview">
@@ -402,7 +439,7 @@ export function Overview() {
       {data && monitors.length > 0 && (
         <>
           <HealthHeadline monitors={monitors} />
-          <div style={{ marginBottom: 22 }}><OverviewFacts monitors={monitors} /></div>
+          <div style={{ marginBottom: 22 }}><OverviewFacts monitors={monitors} coverage={coverage} /></div>
           <FleetTimeline monitors={monitors} />
 
           <div className="overview-layout">

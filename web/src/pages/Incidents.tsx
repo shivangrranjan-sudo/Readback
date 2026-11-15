@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { api, type CheckDetail, type CheckSummary, type Incident } from "../api.ts";
+import { api, type CheckDetail, type CheckSummary, type Incident, type ObservationGap } from "../api.ts";
 import { CheckView } from "../components/CheckView.tsx";
 import { AnalysisPanel } from "../components/AnalysisPanel.tsx";
-import { duration, ErrorBox, fmtTime, humanize, Skeleton, StatusBadge, useData } from "../lib.tsx";
+import { duration, ErrorBox, fmtTime, humanize, shortWhen, Skeleton, spanText, StatusBadge, useData } from "../lib.tsx";
 import { EmptyState, PageHeader, QuietArt } from "../ui.tsx";
 import { IncidentTable } from "./MonitorDetail.tsx";
 
@@ -41,6 +41,8 @@ interface IncidentDetailResponse {
   events: { id: number; kind: string; checkId: number | null; details: Record<string, unknown>; createdAt: string }[];
   evidence: CheckSummary[];
   notifications: { id: number; event: string; status: string; attempts: number; lastError: string | null; deliveredAt: string | null; channelName: string }[];
+  /** Periods Readback wasn't running, during the incident or just before it opened. */
+  blindSpots?: ObservationGap[];
 }
 
 export function IncidentDetail({ id }: { id: number }) {
@@ -71,6 +73,14 @@ export function IncidentDetail({ id }: { id: number }) {
               <dt>Duration</dt><dd>{duration(i.openedAt, i.resolvedAt)}{i.status === "open" ? " (ongoing)" : ""}</dd>
               <dt>Failed checks</dt><dd>{i.failureCount}</dd>
             </dl>
+            {(data.blindSpots ?? []).length > 0 && (
+              <div className="notice" style={{ margin: "12px 0 0" }}>
+                <strong>Readback wasn't watching for part of this.</strong>{" "}
+                It wasn't running for {spanText(data.blindSpots!.reduce((n, g) => n + g.durationSeconds, 0))}
+                {" "}({data.blindSpots!.map((g) => `${fmtTime(g.startedAt)} to ${g.endedAt ? fmtTime(g.endedAt) : "now"}`).join("; ")}),
+                {" "}so the problem may have started earlier, or lasted a different time, than shown here.
+              </div>
+            )}
           </div>
           <AnalysisPanel incidentId={i.id} onSelectCheck={setCheckId} />
           <div className="card">
@@ -107,7 +117,7 @@ export function IncidentDetail({ id }: { id: number }) {
                     <td><span className="result"><span className={`dot ${c.status}`} aria-hidden="true" />{c.status === "degraded" ? "Slow" : c.status === "passed" ? "Passed" : "Failed"}</span></td>
                     <td className="muted">{humanize(c.failureKind)}</td>
                     <td className="right">{c.httpStatus ?? "—"}</td>
-                    <td className="right muted" title={fmtTime(c.startedAt)}>{new Date(c.startedAt).toLocaleTimeString()}</td>
+                    <td className="right muted" title={fmtTime(c.startedAt)}>{shortWhen(c.startedAt)}</td>
                   </tr>
                 ))}
               </tbody>

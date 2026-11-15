@@ -1,6 +1,6 @@
-import { apiText } from "../api.ts";
-import { ErrorBox, useData } from "../lib.tsx";
-import { PageHeader } from "../ui.tsx";
+import { api, apiText, type CoverageReport } from "../api.ts";
+import { ErrorBox, fmtTime, spanText, timeAgo, useData } from "../lib.tsx";
+import { Facts, PageHeader } from "../ui.tsx";
 
 /** Parse Prometheus text format into name{labels} -> value samples. */
 function parseMetrics(text: string): { name: string; labels: Record<string, string>; value: number }[] {
@@ -21,6 +21,68 @@ function fmtSeconds(s: number): string {
   if (s < 120) return `${s.toFixed(1)} s`;
   if (s < 7200) return `${Math.round(s / 60)} min`;
   return `${(s / 3600).toFixed(1)} h`;
+}
+
+const pct = (v: number | null) => (v === null ? "—" : `${Number(v.toFixed(2))}%`);
+
+/**
+ * Was Readback watching? Checks only happen while a worker runs; when the
+ * machine sleeps or the stack is stopped, nothing is checked and nothing
+ * looks wrong. This card makes those periods visible.
+ */
+function Watching() {
+  const [day] = useData(() => api<CoverageReport>("GET", "/api/coverage?hours=24"), [], 15000);
+  const [week, error] = useData(() => api<CoverageReport>("GET", "/api/coverage?hours=168"), [], 60000);
+  const o = week?.observer ?? day?.observer ?? null;
+  const gaps = (week?.gaps ?? []).toSorted((a, b) => b.startedAt.localeCompare(a.startedAt));
+  return (
+    <section className="card stack" aria-labelledby="watching-title">
+      <h2 id="watching-title" style={{ margin: 0 }}>Was Readback watching?</h2>
+      <ErrorBox error={error} />
+      {week && !o && <div className="muted small">No worker has run yet. Once one does, this shows when it was and wasn't checking.</div>}
+      {o && (
+        <div>
+          {o.running ? (
+            <>Running. Watching without a break since {fmtTime(o.watchingSince)} ({spanText((Date.now() - new Date(o.watchingSince).getTime()) / 1000)}).</>
+          ) : (
+            <span className="warning-text">Not running. The worker last checked in {timeAgo(o.lastSeenAt)} ({fmtTime(o.lastSeenAt)}); nothing is being checked.</span>
+          )}
+        </div>
+      )}
+      {week && (
+        <Facts
+          items={[
+            { label: "Watched, last 24 h", value: pct(day?.coveragePct ?? null), tone: (day?.coveragePct ?? 100) < 99.5 ? "warning" : undefined },
+            { label: "Watched, last 7 days", value: pct(week.coveragePct), tone: (week.coveragePct ?? 100) < 99.5 ? "warning" : undefined },
+            { label: "Not watching, last 7 days", value: spanText(week.blindSeconds) },
+            { label: "Checks missed, last 7 days", value: `≈ ${week.missedChecks.toLocaleString()}` },
+          ]}
+        />
+      )}
+      {gaps.length > 0 && (
+        <div className="table-wrap">
+          <table className="dense">
+            <thead><tr><th>Not watching from</th><th>Until</th><th className="right">For</th><th>Known from</th></tr></thead>
+            <tbody>
+              {gaps.map((g) => (
+                <tr key={g.id ?? "ongoing"}>
+                  <td>{fmtTime(g.startedAt)}</td>
+                  <td>{g.endedAt ? fmtTime(g.endedAt) : <span className="warning-text">still not running</span>}</td>
+                  <td className="right">{spanText(g.durationSeconds)}</td>
+                  <td className="muted">{g.source === "heartbeat" ? "worker heartbeat" : "check history (before heartbeats existed)"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {week && gaps.length === 0 && o && <div className="muted small">No gaps in the last 7 days.</div>}
+      <div className="hint">
+        A gap is any stretch over 2 minutes with no worker running: the laptop asleep or off, the stack stopped, or the database unreachable.
+        Uptime figures only count checks that ran, so read them together with these.
+      </div>
+    </section>
+  );
 }
 
 export function System() {
@@ -53,6 +115,7 @@ export function System() {
         description={<>How Readback itself is doing, live from <code>/metrics</code>. Point a Prometheus scraper at it with the API token as a bearer credential.</>}
       />
       <ErrorBox error={error} />
+      <Watching />
       <div className="stat-tiles">
         {tiles.map((t) => (
           <div key={t.label} className="card stat-tile">

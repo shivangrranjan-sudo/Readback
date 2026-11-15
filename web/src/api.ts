@@ -109,6 +109,34 @@ export interface DashboardMonitor {
   /** Judged checks in the last 24 hours (maintenance excluded). */
   checks24h: number;
   uptime24h: number | null;
+  /** Share of the last 24 h Readback was running (null: monitor is brand new). */
+  coverage24h: number | null;
+  /** Scheduled checks that didn't happen in the last 24 h because Readback wasn't running. */
+  missedChecks24h: number;
+}
+
+/** A period when no worker was running, so nothing was checked. */
+export interface ObservationGap {
+  /** Null for the ongoing gap (not running right now). */
+  id: number | null;
+  startedAt: string;
+  endedAt: string | null;
+  source: "heartbeat" | "check_history";
+  durationSeconds: number;
+  /** Scheduled checks this gap cost, across monitors (coverage report only). */
+  missedChecks?: number;
+}
+
+export interface CoverageReport {
+  hours: number;
+  from: string;
+  to: string;
+  observer: { running: boolean; watchingSince: string; lastSeenAt: string } | null;
+  coveragePct: number | null;
+  blindSeconds: number;
+  missedChecks: number;
+  gaps: ObservationGap[];
+  monitors: { monitorId: number; name: string; coveragePct: number | null; blindSeconds: number; missedChecks: number }[];
 }
 
 export type ActivityType =
@@ -119,7 +147,8 @@ export type ActivityType =
   | "alert.delivered"
   | "alert.failed"
   | "maintenance.started"
-  | "monitor.created";
+  | "monitor.created"
+  | "observer.gap";
 
 export interface ActivityItem {
   type: ActivityType;
