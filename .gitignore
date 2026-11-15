@@ -26,3 +26,5 @@ data/
 
 # AI evaluation output
 eval-results/
+playwright-report/
+test-results/

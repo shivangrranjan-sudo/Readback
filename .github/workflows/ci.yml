@@ -28,6 +28,30 @@ jobs:
             cd web && npm ci && npm run build
           fi
 
+  e2e:
+    # The dashboard in a real browser: sign-in, monitors, a failing check's
+    # explanation, creating a monitor, phone layout (e2e/*.spec.ts).
+    name: Browser tests (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Build dashboard
+        run: cd web && npm ci && npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: playwright-report
+          retention-days: 7
+
   integration-postgres:
     # The default test suite runs on PGlite; this job also runs it against a
     # real PostgreSQL server to catch any driver/semantic differences.

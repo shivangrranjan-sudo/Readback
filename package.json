@@ -24,7 +24,8 @@
     "live:logs": "docker compose -f compose.live.yml --env-file .env.live logs -f --tail 100",
     "live:backup": "node scripts/live.ts backup",
     "live:restore-test": "node scripts/live.ts restore-test",
-    "live:restore": "node scripts/live.ts restore"
+    "live:restore": "node scripts/live.ts restore",
+    "test:e2e": "playwright test"
   },
   "keywords": [
     "api",
@@ -48,6 +49,7 @@
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.5.12",
+    "@playwright/test": "1.64.1",
     "@types/express": "5.0.6",
     "@types/node": "24.10.1",
     "@types/pg": "8.23.1",

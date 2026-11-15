@@ -19,5 +19,5 @@
     "types": ["node"],
     "noEmit": true
   },
-  "include": ["src", "test", "demo-api", "scripts"]
+  "include": ["src", "test", "demo-api", "scripts", "e2e", "examples", "playwright.config.ts"]
 }
