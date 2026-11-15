@@ -5,6 +5,7 @@
  *
  *   node scripts/check-secrets.ts            # staged files
  *   node scripts/check-secrets.ts --all      # every tracked file
+ *   node scripts/check-secrets.ts a.ts b.md  # just these files, as they are on disk
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
@@ -22,8 +23,13 @@ const PATTERNS: [string, RegExp][] = [
 ];
 
 const all = process.argv.includes("--all");
+const named = process.argv.slice(2).filter((a) => !a.startsWith("--"));
+// Named files and --all read the working tree; the default reads the staged version (what would be committed).
+const fromDisk = all || named.length > 0;
 const git = (...args: string[]) => execFileSync("git", args, { encoding: "utf8" }).split("\n").filter(Boolean);
-const files = all ? git("ls-files") : git("diff", "--cached", "--name-only", "--diff-filter=ACM");
+const files = named.length > 0
+  ? named.map((f) => f.replaceAll("\\", "/"))
+  : all ? git("ls-files") : git("diff", "--cached", "--name-only", "--diff-filter=ACM");
 
 const findings: string[] = [];
 for (const file of files) {
@@ -35,7 +41,7 @@ for (const file of files) {
   let text: string;
   try {
     if (statSync(file).size > 2_000_000) continue;
-    text = all ? readFileSync(file, "utf8") : execFileSync("git", ["show", `:${file}`], { encoding: "utf8" });
+    text = fromDisk ? readFileSync(file, "utf8") : execFileSync("git", ["show", `:${file}`], { encoding: "utf8" });
   } catch {
     continue;
   }
