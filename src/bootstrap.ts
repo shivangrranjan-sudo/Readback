@@ -6,6 +6,7 @@ import { migrate } from "./db/migrate.ts";
 import { createLogger } from "./lib/logger.ts";
 import { createSsrfPolicy } from "./security/ssrf.ts";
 import { createAnthropicAnalyzer } from "./ai/anthropicAnalyzer.ts";
+import { createConnectivityProbe } from "./monitoring/connectivity.ts";
 
 export const PROJECT_ROOT = path.resolve(import.meta.dirname, import.meta.dirname.includes(`${path.sep}dist${path.sep}`) ? "../.." : "..");
 
@@ -28,15 +29,18 @@ export async function bootstrap(component: string): Promise<{ config: AppConfig;
   if (config.ssrfAllowedHosts.length > 0) {
     logger.warn("SSRF allow-list active: these hosts bypass private-address protection", { hosts: config.ssrfAllowedHosts });
   }
+  const policy = createSsrfPolicy(config.ssrfAllowedHosts);
   return {
     config,
     ctx: {
       db,
       keyRing: config.keyRing,
-      policy: createSsrfPolicy(config.ssrfAllowedHosts),
+      policy,
       logger,
       maxResponseBytes: config.maxResponseBytes,
       analyzer: config.aiAnalysisEnabled ? createAnthropicAnalyzer({ model: config.aiModel }) : undefined,
+      connectivity: config.connectivityProbeUrls.length > 0 ? createConnectivityProbe({ urls: config.connectivityProbeUrls, policy }) : undefined,
+      holdLocalFailures: config.holdAlertsWhenLocal,
     },
   };
 }

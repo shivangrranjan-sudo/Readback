@@ -168,6 +168,7 @@ describe("check classification (fake transport)", () => {
     async (): Promise<HttpResponse> => ({
       status, headers: { "content-type": contentType }, body: Buffer.from(body), finalUrl: "https://api.test/",
       redirects: [], latencyMs: 50, ttfbMs: 40,
+      timings: { dnsMs: 5, connectMs: 5, tlsMs: 10, waitMs: 20, downloadMs: 10, failedDuring: null },
     });
   const target: CheckTarget = {
     url: "https://api.test/", method: "GET", headers: {}, requestBody: null, timeoutMs: 1000, followRedirects: false,

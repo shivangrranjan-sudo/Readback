@@ -12,6 +12,7 @@ import {
 } from "../api.ts";
 import { LatencyTrendChart, OutcomeChart } from "../components/HistoryCharts.tsx";
 import { ChangeList, CheckView, SchemaTree } from "../components/CheckView.tsx";
+import { VerdictTag } from "../components/Diagnosis.tsx";
 import { LatencyChart, type LatencyPoint } from "../components/LatencyChart.tsx";
 import { Pause, Pencil, Play, RefreshCw, Wrench } from "lucide-react";
 import { duration, ErrorBox, fmtTime, humanize, navigate, Skeleton, StatusBadge, timeAgo, timeUntil, useData, useNow } from "../lib.tsx";
@@ -186,6 +187,7 @@ function ChecksTab({ checks, selected, onSelect }: { checks: CheckSummary[] | nu
                 <td><span className="result"><span className={`dot ${c.status}`} aria-hidden="true" />{c.status === "degraded" ? "Slow" : c.status === "passed" ? "Passed" : "Failed"}</span></td>
                 <td className="muted">
                   {c.failureKind ? humanize(c.failureKind) : ""}
+                  {c.verdict && <span style={{ marginLeft: 6 }}><VerdictTag verdict={c.verdict} evidence={c.evidence} /></span>}
                   {c.inMaintenance && <span className="pill pill-accent" style={{ marginLeft: 6 }}>maintenance</span>}
                 </td>
                 <td className="right">{c.httpStatus ?? "—"}</td>

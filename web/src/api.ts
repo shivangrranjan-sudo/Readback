@@ -139,6 +139,35 @@ export interface CoverageReport {
   monitors: { monitorId: number; name: string; coveragePct: number | null; blindSeconds: number; missedChecks: number }[];
 }
 
+export type RequestPhase = "dns" | "connect" | "tls" | "wait" | "download";
+
+export interface PhaseTimings {
+  dnsMs: number | null;
+  connectMs: number | null;
+  tlsMs: number | null;
+  waitMs: number | null;
+  downloadMs: number | null;
+  failedDuring: RequestPhase | null;
+}
+
+export type Verdict = "local" | "remote" | "config" | "unclear";
+export type Evidence = "strong" | "moderate" | "weak";
+
+export interface Diagnosis {
+  verdict: Verdict;
+  /** How much the evidence supports the verdict (absent on diagnoses stored before it existed). */
+  evidence?: Evidence;
+  summary: string;
+  reasons: string[];
+  slowestPhase: { phase: RequestPhase; ms: number; typicalMs: number } | null;
+  probe: {
+    checkedAt: string;
+    reachable: boolean;
+    slow: boolean;
+    targets: { host: string; reachable: boolean; latencyMs: number | null; error: string | null }[];
+  } | null;
+}
+
 export type ActivityType =
   | "incident.opened"
   | "incident.resolved"
@@ -200,6 +229,9 @@ export interface CheckSummary {
   startedAt: string;
   attempts: number;
   inMaintenance?: boolean;
+  /** "Is it me or them?" verdict for bad checks, and how strong its evidence is. */
+  verdict?: Verdict | null;
+  evidence?: Evidence | null;
   contractIssueCount?: number;
   failedAssertionCount?: number;
   schemaChangeCount?: number;
@@ -225,6 +257,11 @@ export interface CheckDetail extends CheckSummary {
   schemaChanges: SchemaChange[];
   observedSchema: SchemaNode | null;
   latency: { anomalous: boolean; reason: string; thresholdMs: number | null } | null;
+  timings?: PhaseTimings | null;
+  diagnosis?: Diagnosis | null;
+  /** Results of the checks just before and after this one (null: none). */
+  previousStatus?: CheckStatus | null;
+  nextStatus?: CheckStatus | null;
 }
 
 export interface SchemaNode {

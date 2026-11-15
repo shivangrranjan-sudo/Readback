@@ -31,6 +31,14 @@
   --accent-soft: color-mix(in srgb, var(--accent) 10%, transparent);
   --series-1: #2f4be0;
   --series-2: #e8590c;
+  /* "Where the time went": slate steps for the network (stepped light/dark/light so
+     neighbours always differ), blue for their server and the download. Validated
+     with the dataviz palette checker: adjacent ΔE >= 19 normal and colour-blind. */
+  --phase-dns: #8590a6;
+  --phase-connect: #4b566b;
+  --phase-tls: #a3adbf;
+  --phase-server: #2f4be0;
+  --phase-download: #8299fb;
   --good: #18915a;
   --good-text: #127346;
   --warning: #d98b06;
@@ -72,6 +80,11 @@
     --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
     --series-1: #8395ff;
     --series-2: #ff8a4c;
+    --phase-dns: #75819a;
+    --phase-connect: #b4bdcd;
+    --phase-tls: #4f5a6f;
+    --phase-server: #8395ff;
+    --phase-download: #4a62d9;
     --good: #2fb673;
     --good-text: #4fd08f;
     --warning: #e9a325;
@@ -103,6 +116,11 @@
   --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
   --series-1: #8395ff;
   --series-2: #ff8a4c;
+  --phase-dns: #75819a;
+  --phase-connect: #b4bdcd;
+  --phase-tls: #4f5a6f;
+  --phase-server: #8395ff;
+  --phase-download: #4a62d9;
   --good: #2fb673;
   --good-text: #4fd08f;
   --warning: #e9a325;
@@ -421,6 +439,45 @@ kbd {
 @keyframes notice-out { to { opacity: 0; transform: translateY(-8px); } }
 @media (max-width: 920px) { .return-notice { top: 64px; right: 16px; } }
 
+/* "Is it me or them?": where the time went, and the likely cause */
+.phase-bar { display: flex; gap: 2px; height: 12px; border-radius: 4px; overflow: hidden; }
+.phase-bar .seg { flex-basis: 0; min-width: 3px; }
+.seg.dns, .swatch.dns { background: var(--phase-dns); }
+.seg.connect, .swatch.connect { background: var(--phase-connect); }
+.seg.tls, .swatch.tls { background: var(--phase-tls); }
+.seg.wait, .swatch.wait { background: var(--phase-server); }
+.seg.download, .swatch.download { background: var(--phase-download); }
+.phase-bar .seg { transition: opacity 120ms var(--ease-out); cursor: default; }
+.phase-bar.focused .seg:not(.active) { opacity: 0.25; }
+.phase-legend > div { border-radius: 4px; padding: 1px 4px; margin: 0 -4px; }
+.phase-legend > div.active { background: var(--surface-2); }
+.phase-legend > div.active dt { color: var(--text-primary); }
+.seg.failed, .swatch.failed { background: repeating-linear-gradient(135deg, var(--critical) 0 3px, color-mix(in srgb, var(--critical) 25%, transparent) 3px 6px); }
+.swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; flex: none; }
+.phase-legend { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 4px 18px; margin: 8px 0 0; font-size: 12.5px; }
+.phase-legend > div { display: flex; justify-content: space-between; gap: 8px; }
+.phase-legend dt { color: var(--text-muted); display: inline-flex; align-items: center; gap: 6px; }
+.phase-legend dd { margin: 0; font-variant-numeric: tabular-nums; text-align: right; }
+.phase-legend .grew dd { color: var(--warning-text); font-weight: 600; }
+.phase-legend .grew { grid-column: 1 / -1; }
+.phase-legend .failed-at { grid-column: 1 / -1; justify-content: flex-start; }
+.phase-legend .failed-at dd { color: var(--critical-text); text-align: left; }
+
+.diagnosis { border: 1px solid var(--border); border-left: 3px solid var(--border-strong); border-radius: var(--radius-sm); padding: 10px 12px; }
+.diagnosis.verdict-local { border-left-color: var(--accent); }
+.diagnosis.verdict-remote { border-left-color: var(--ink); }
+.diagnosis-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+/* "Likely cause", gently highlighted: it is a conclusion drawn from evidence, not a measurement. */
+.diagnosis-label { font-size: 12px; font-weight: 600; color: var(--accent); background: var(--accent-soft); padding: 1px 8px; border-radius: 999px; }
+.diagnosis-evidence { margin-left: auto; font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+.diagnosis-evidence.strong { color: var(--text-secondary); }
+.diagnosis-evidence::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; background: currentColor; opacity: 0.7; }
+.diagnosis-evidence.moderate::before { background: transparent; border: 1px solid currentColor; }
+.pill-tentative { border: 1px dashed var(--border-strong); }
+.diagnosis-summary { margin: 4px 0 0; font-size: 13.5px; }
+.diagnosis-reasons { margin: 6px 0 0; padding-left: 18px; font-size: 12.5px; color: var(--text-secondary); }
+.diagnosis-reasons li + li { margin-top: 2px; }
+.diagnosis-oneoff { margin: 6px 0 0; font-size: 12.5px; color: var(--text-secondary); }
 .tip, .chart-tip {
   background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 6px 9px;
   font-size: 12.5px; box-shadow: var(--shadow-float); white-space: nowrap; line-height: 1.45;

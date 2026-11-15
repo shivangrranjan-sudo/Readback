@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, type CheckDetail, type CheckSummary, type Incident, type ObservationGap } from "../api.ts";
 import { CheckView } from "../components/CheckView.tsx";
+import { VerdictTag } from "../components/Diagnosis.tsx";
 import { AnalysisPanel } from "../components/AnalysisPanel.tsx";
 import { duration, ErrorBox, fmtTime, humanize, shortWhen, Skeleton, spanText, StatusBadge, useData } from "../lib.tsx";
 import { EmptyState, PageHeader, QuietArt } from "../ui.tsx";
@@ -115,7 +116,7 @@ export function IncidentDetail({ id }: { id: number }) {
                   <tr key={c.id} className={`clickable ${c.id === shown ? "selected" : ""}`} onClick={() => setCheckId(c.id)} tabIndex={0} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), setCheckId(c.id))}>
                     <td className="muted">#{c.id}</td>
                     <td><span className="result"><span className={`dot ${c.status}`} aria-hidden="true" />{c.status === "degraded" ? "Slow" : c.status === "passed" ? "Passed" : "Failed"}</span></td>
-                    <td className="muted">{humanize(c.failureKind)}</td>
+                    <td className="muted">{humanize(c.failureKind)}{c.verdict && <span style={{ marginLeft: 6 }}><VerdictTag verdict={c.verdict} evidence={c.evidence} /></span>}</td>
                     <td className="right">{c.httpStatus ?? "—"}</td>
                     <td className="right muted" title={fmtTime(c.startedAt)}>{shortWhen(c.startedAt)}</td>
                   </tr>

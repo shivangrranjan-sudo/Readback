@@ -4,6 +4,7 @@ import type { KeyRing } from "./security/secrets.ts";
 import type { SsrfPolicy } from "./security/ssrf.ts";
 import type { HttpRequestOptions, HttpResponse } from "./monitoring/httpClient.ts";
 import type { IncidentAnalyzer } from "./ai/analysis.ts";
+import type { ConnectivityProbe } from "./monitoring/connectivity.ts";
 
 /**
  * Everything the services need, passed explicitly (no module-level singletons)
@@ -20,4 +21,12 @@ export interface AppContext {
   httpRequest?: (opts: HttpRequestOptions) => Promise<HttpResponse>;
   /** Optional AI incident analysis. Absent = feature disabled. */
   analyzer?: IncidentAnalyzer;
+  /** Reference-site check for "is it me or them?". Absent = no reference checks. */
+  connectivity?: ConnectivityProbe;
+  /**
+   * Don't let a failure whose likely cause is OUR connection ("local") count
+   * towards incidents and alerts. Off by default: verdicts are advisory until
+   * real observations show they can be trusted (D24).
+   */
+  holdLocalFailures?: boolean;
 }

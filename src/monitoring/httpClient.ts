@@ -4,9 +4,11 @@
  * Built on node:http/https rather than fetch because we need control that
  * fetch doesn't expose: a custom DNS lookup (SSRF enforcement at connect
  * time), a hard response-size cap applied *after* decompression (zip bombs),
- * manual redirect handling with per-hop validation, and timing for TTFB.
+ * manual redirect handling with per-hop validation, and per-phase timing
+ * (DNS, connect, TLS, server wait, download) for "is it me or them?".
  */
 import http from "node:http";
+import net from "node:net";
 import https from "node:https";
 import zlib from "node:zlib";
 import { performance } from "node:perf_hooks";
@@ -26,11 +28,37 @@ export type RequestErrorKind =
   | "response_too_large"
   | "redirect_error";
 
+/** The steps of one HTTP exchange, in order. */
+export type RequestPhase = "dns" | "connect" | "tls" | "wait" | "download";
+
+/**
+ * Where the time went in one request (the final one, after redirects), in ms.
+ * A phase that didn't happen is null: no DNS for an IP address, no TLS for
+ * plain HTTP, and nothing after the phase a request failed in.
+ *   dns       resolving the host name
+ *   connect   opening the TCP connection
+ *   tls       the HTTPS handshake
+ *   wait      from sending the request to the first response byte (server think time)
+ *   download  receiving the rest of the response
+ */
+export interface PhaseTimings {
+  dnsMs: number | null;
+  connectMs: number | null;
+  tlsMs: number | null;
+  waitMs: number | null;
+  downloadMs: number | null;
+  /** The phase the request was in when it failed; null if it completed. */
+  failedDuring: RequestPhase | null;
+}
+
 export class RequestError extends Error {
   readonly kind: RequestErrorKind;
-  constructor(kind: RequestErrorKind, message: string) {
+  /** Set when the failure happened on the wire (not for "blocked" before connecting). */
+  readonly timings: PhaseTimings | null;
+  constructor(kind: RequestErrorKind, message: string, timings: PhaseTimings | null = null) {
     super(message);
     this.kind = kind;
+    this.timings = timings;
   }
 }
 
@@ -56,6 +84,8 @@ export interface HttpResponse {
   latencyMs: number;
   /** Time to first response byte of the final request, ms. */
   ttfbMs: number;
+  /** Phase breakdown of the final request. */
+  timings: PhaseTimings;
 }
 
 const USER_AGENT = "Readback/1.0 (API contract monitor)";
@@ -136,8 +166,18 @@ function singleRequest(
   if (remaining <= 0) return Promise.reject(new RequestError("timeout", `Request timed out after ${opts.timeoutMs} ms`));
 
   const port = url.port || (url.protocol === "https:" ? "443" : "80");
-  const transport = url.protocol === "https:" ? https : http;
+  const secure = url.protocol === "https:";
+  const transport = secure ? https : http;
   const start = performance.now();
+  // Moments (performance.now()) at which each phase ended. Every check opens
+  // a fresh socket (agent: false), so these events fire for every request.
+  const marks: PhaseMarks = {};
+  const needsDns = net.isIP(url.hostname.replace(/^\[|\]$/g, "")) === 0;
+  const timings = (): PhaseTimings => phaseTimings(start, marks, needsDns, secure);
+  const during = (): string => {
+    const phase = timings().failedDuring;
+    return phase ? ` ${PHASE_WORDS[phase]}` : "";
+  };
 
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -166,7 +206,8 @@ function singleRequest(
         agent: false,
       },
       (res) => {
-        const ttfbMs = Math.round(performance.now() - start);
+        marks.firstByte = performance.now();
+        const ttfbMs = Math.round(marks.firstByte - start);
         const status = res.statusCode ?? 0;
         const resHeaders: Record<string, string> = {};
         for (const [k, v] of Object.entries(res.headers)) {
@@ -185,7 +226,7 @@ function singleRequest(
           size += chunk.length;
           if (size > opts.maxResponseBytes) {
             stream.destroy();
-            fail(new RequestError("response_too_large", `Response body exceeded ${opts.maxResponseBytes} bytes`));
+            fail(new RequestError("response_too_large", `Response body exceeded ${opts.maxResponseBytes} bytes`, timings()));
             return;
           }
           chunks.push(chunk);
@@ -194,25 +235,78 @@ function singleRequest(
           if (settled) return;
           settled = true;
           clearTimeout(timer);
-          resolve({ status, headers: resHeaders, body: Buffer.concat(chunks), ttfbMs });
+          marks.end = performance.now();
+          resolve({ status, headers: resHeaders, body: Buffer.concat(chunks), ttfbMs, timings: timings() });
         });
-        stream.on("error", (err) => fail(new RequestError("network_error", `Error reading response: ${err.message}`)));
+        stream.on("error", (err) => fail(new RequestError("network_error", `Error reading response: ${err.message}`, timings())));
       },
     );
 
+    req.on("socket", (socket) => {
+      // "lookup" also fires when the lookup FAILED (with the error as its first
+      // argument); only a successful one ends the DNS phase.
+      socket.on("lookup", (err: Error | null) => {
+        if (!err) marks.lookup ??= performance.now();
+      });
+      socket.once("connect", () => (marks.connect ??= performance.now()));
+      if (secure) socket.once("secureConnect", () => (marks.tls ??= performance.now()));
+    });
+
     const timer = setTimeout(
-      () => fail(new RequestError("timeout", `Request timed out after ${opts.timeoutMs} ms`)),
+      () => fail(new RequestError("timeout", `Request timed out after ${opts.timeoutMs} ms${during()}`, timings())),
       remaining,
     );
 
     req.on("error", (err: NodeJS.ErrnoException) => {
       if (err instanceof BlockedDestinationError) return fail(new RequestError("blocked", err.message));
-      fail(new RequestError("network_error", describeNetworkError(err, url)));
+      fail(new RequestError("network_error", describeNetworkError(err, url), timings()));
     });
 
     if (body !== null) req.write(body);
     req.end();
   });
+}
+
+interface PhaseMarks {
+  lookup?: number;
+  connect?: number;
+  tls?: number;
+  firstByte?: number;
+  end?: number;
+}
+
+const PHASE_WORDS: Record<RequestPhase, string> = {
+  dns: "while looking up the host name",
+  connect: "while connecting",
+  tls: "during the TLS handshake",
+  wait: "waiting for the server to respond",
+  download: "while receiving the response",
+};
+
+/** Turn the phase end-marks of one request into durations, and find the phase it stopped in. */
+export function phaseTimings(start: number, marks: PhaseMarks, needsDns: boolean, secure: boolean): PhaseTimings {
+  const ms = (from: number | undefined, to: number | undefined) =>
+    from === undefined || to === undefined ? null : Math.max(0, Math.round(to - from));
+  // Each phase starts where the previous one ended.
+  const dnsEnd = needsDns ? marks.lookup : start;
+  const connected = marks.connect;
+  const handshaken = secure ? marks.tls : connected;
+  let failedDuring: RequestPhase | null = null;
+  if (marks.end === undefined) {
+    if (dnsEnd === undefined) failedDuring = "dns";
+    else if (connected === undefined) failedDuring = "connect";
+    else if (handshaken === undefined) failedDuring = "tls";
+    else if (marks.firstByte === undefined) failedDuring = "wait";
+    else failedDuring = "download";
+  }
+  return {
+    dnsMs: needsDns ? ms(start, dnsEnd) : null,
+    connectMs: ms(dnsEnd, connected),
+    tlsMs: secure ? ms(connected, handshaken) : null,
+    waitMs: ms(handshaken, marks.firstByte),
+    downloadMs: ms(marks.firstByte, marks.end),
+    failedDuring,
+  };
 }
 
 function describeNetworkError(err: NodeJS.ErrnoException, url: URL): string {

@@ -20,7 +20,15 @@ export async function enqueueIncidentNotifications(
   event: NotificationEvent,
   incident: { id: number; status: string; category: string; title: string; failureCount: number; openedAt: Date; resolvedAt: Date | null },
   monitor: { id: number; name: string; url: string },
-  check: { id: number; status: string; failureKind: string | null; errorMessage: string | null; httpStatus: number | null; latencyMs: number | null },
+  check: {
+    id: number;
+    status: string;
+    failureKind: string | null;
+    errorMessage: string | null;
+    httpStatus: number | null;
+    latencyMs: number | null;
+    diagnosis?: { verdict: string; summary: string } | null;
+  },
 ): Promise<number> {
   const payload = {
     event,
@@ -42,6 +50,8 @@ export async function enqueueIncidentNotifications(
       errorMessage: check.errorMessage,
       httpStatus: check.httpStatus,
       latencyMs: check.latencyMs,
+      // "Is it me or them?": a verdict and one sentence, never response content.
+      diagnosis: check.diagnosis ?? null,
     },
   };
   const r = await tx.query(

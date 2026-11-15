@@ -9,12 +9,12 @@ const CHECK_COLUMNS = `
   id, monitor_id AS "monitorId", trigger, status, failure_kind AS "failureKind", error_message AS "errorMessage",
   http_status AS "httpStatus", latency_ms AS "latencyMs", ttfb_ms AS "ttfbMs", content_type AS "contentType",
   response_bytes AS "responseBytes", final_url AS "finalUrl", attempts, baseline_id AS "baselineId",
-  in_maintenance AS "inMaintenance",
+  in_maintenance AS "inMaintenance", diagnosis->>'verdict' AS "verdict", diagnosis->>'evidence' AS "evidence",
   started_at AS "startedAt", finished_at AS "finishedAt"`;
 
 const DETAIL_COLUMNS = `${CHECK_COLUMNS},
   assertion_results AS "assertionResults", contract_issues AS "contractIssues", schema_changes AS "schemaChanges",
-  observed_schema AS "observedSchema", latency`;
+  observed_schema AS "observedSchema", latency, timings, diagnosis`;
 
 export async function listChecks(
   db: Queryable,
@@ -48,7 +48,15 @@ export async function listChecks(
 }
 
 export async function getCheck(db: Queryable, id: number) {
-  const r = await db.query(`SELECT ${DETAIL_COLUMNS} FROM checks WHERE id = $1`, [id]);
+  // The neighbouring checks' results tell a one-off blip (fine before and
+  // after) apart from the start or middle of a real problem.
+  const r = await db.query(
+    `SELECT ${DETAIL_COLUMNS},
+            (SELECT p.status FROM checks p WHERE p.monitor_id = c.monitor_id AND p.id < c.id ORDER BY p.id DESC LIMIT 1) AS "previousStatus",
+            (SELECT n.status FROM checks n WHERE n.monitor_id = c.monitor_id AND n.id > c.id ORDER BY n.id LIMIT 1) AS "nextStatus"
+       FROM checks c WHERE id = $1`,
+    [id],
+  );
   if (!r.rows[0]) throw notFound("Check");
   return r.rows[0];
 }

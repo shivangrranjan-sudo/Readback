@@ -4,6 +4,7 @@
  */
 import { z } from "zod";
 import { parseKeyRing, type KeyRing } from "./security/secrets.ts";
+import { DEFAULT_PROBE_URLS } from "./monitoring/connectivity.ts";
 
 const bool = z.enum(["true", "false", "1", "0"]).transform((v) => v === "true" || v === "1");
 const csv = z.string().default("").transform((s) => s.split(",").map((x) => x.trim()).filter(Boolean));
@@ -27,6 +28,9 @@ const envSchema = z.object({
   CORS_ORIGIN: z.string().default(""),
   PUBLIC_STATUS_PAGE: bool.default(false),
   TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(10).default(0),
+  // Unset: the defaults. "none" (or empty): no reference-site checks.
+  CONNECTIVITY_PROBE_URLS: z.string().optional(),
+  HOLD_ALERTS_WHEN_LOCAL: bool.default(false),
 });
 
 export interface AppConfig {
@@ -48,6 +52,29 @@ export interface AppConfig {
   corsOrigin: string;
   publicStatusPage: boolean;
   trustProxyHops: number;
+  /** Reference sites for "is it me or them?" (empty = disabled). */
+  connectivityProbeUrls: string[];
+  /** Failures blamed on our own connection don't open incidents (default off). */
+  holdAlertsWhenLocal: boolean;
+}
+
+function parseProbeUrls(raw: string | undefined): string[] {
+  if (raw === undefined) return DEFAULT_PROBE_URLS;
+  const trimmed = raw.trim();
+  if (trimmed === "" || trimmed.toLowerCase() === "none") return [];
+  const urls = trimmed.split(",").map((s) => s.trim()).filter(Boolean);
+  for (const u of urls) {
+    let parsed: URL;
+    try {
+      parsed = new URL(u);
+    } catch {
+      throw new Error(`Invalid configuration:\nCONNECTIVITY_PROBE_URLS: "${u}" is not a URL`);
+    }
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      throw new Error(`Invalid configuration:\nCONNECTIVITY_PROBE_URLS: "${u}" must be http or https`);
+    }
+  }
+  return urls;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -79,5 +106,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     corsOrigin: e.CORS_ORIGIN,
     publicStatusPage: e.PUBLIC_STATUS_PAGE,
     trustProxyHops: e.TRUST_PROXY_HOPS,
+    connectivityProbeUrls: parseProbeUrls(e.CONNECTIVITY_PROBE_URLS),
+    holdAlertsWhenLocal: e.HOLD_ALERTS_WHEN_LOCAL,
   };
 }

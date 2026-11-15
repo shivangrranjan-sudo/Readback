@@ -1,5 +1,6 @@
 import type { CheckDetail, SchemaChange, SchemaNode } from "../api.ts";
 import { fmtTime, humanize, StatusBadge } from "../lib.tsx";
+import { DiagnosisPanel, PhaseBar } from "./Diagnosis.tsx";
 
 export function SchemaTree({ node, name = "$", required = true, depth = 0 }: { node: SchemaNode; name?: string; required?: boolean; depth?: number }) {
   const pad = { paddingLeft: depth * 16 };
@@ -43,6 +44,7 @@ export function CheckView({ check }: { check: CheckDetail }) {
         <span className="muted small">{check.id > 0 ? `check #${check.id} · ${check.trigger}` : "test run (not saved)"} · {fmtTime(check.startedAt)}</span>
       </div>
       {check.errorMessage && <div className="error-box">{check.errorMessage}</div>}
+      <DiagnosisPanel check={check} />
 
       <dl className="kv">
         <dt>HTTP status</dt><dd>{check.httpStatus ?? "—"}</dd>
@@ -53,6 +55,13 @@ export function CheckView({ check }: { check: CheckDetail }) {
         {check.inMaintenance && <><dt>Maintenance</dt><dd>ran during a maintenance window: not used for incidents</dd></>}
         {check.latency && <><dt>Latency verdict</dt><dd>{check.latency.reason}</dd></>}
       </dl>
+
+      {check.timings && (
+        <div>
+          <h3>Where the time went</h3>
+          <PhaseBar timings={check.timings} slowest={check.diagnosis?.slowestPhase} />
+        </div>
+      )}
 
       {check.contractIssues.length > 0 && (
         <div>

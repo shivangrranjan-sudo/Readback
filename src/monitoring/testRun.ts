@@ -23,6 +23,7 @@ import {
 } from "../monitors/monitorService.ts";
 import { loadValidator } from "../specs/specService.ts";
 import { runCheck, type CheckOutcome } from "./checkRunner.ts";
+import { diagnoseOutcome } from "./checkService.ts";
 import type { SetupStepRuntime } from "./setupStep.ts";
 
 export const monitorTestSchema = monitorPatchSchema.extend({
@@ -86,7 +87,7 @@ export async function testMonitorConfig(ctx: AppContext, input: MonitorTestInput
   const driftDetection = input.driftDetection ?? saved?.driftDetection ?? MONITOR_DEFAULTS.driftDetection;
   const baseline = saved && driftDetection ? await getCurrentBaseline(ctx.db, saved.id) : null;
 
-  return runCheck(
+  const outcome = await runCheck(
     {
       url,
       method: input.method ?? saved?.method ?? MONITOR_DEFAULTS.method,
@@ -113,4 +114,7 @@ export async function testMonitorConfig(ctx: AppContext, input: MonitorTestInput
       request: ctx.httpRequest,
     },
   );
+  // Same "is it me or them?" verdict a real check gets (no history: test runs aren't stored).
+  outcome.diagnosis = await diagnoseOutcome(ctx, { id: saved?.id ?? 0, url }, outcome);
+  return outcome;
 }

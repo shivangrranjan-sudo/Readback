@@ -18,7 +18,16 @@ export interface NotificationPayload {
   event: "incident.opened" | "incident.resolved";
   incident: { id: number; status: string; category: string; title: string; failureCount: number; openedAt: string; resolvedAt: string | null };
   monitor: { id: number; name: string; url: string };
-  check: { id: number; status: string; failureKind: string | null; errorMessage: string | null; httpStatus: number | null; latencyMs: number | null };
+  check: {
+    id: number;
+    status: string;
+    failureKind: string | null;
+    errorMessage: string | null;
+    httpStatus: number | null;
+    latencyMs: number | null;
+    /** Absent in payloads queued before diagnosis existed. */
+    diagnosis?: { verdict: string; summary: string } | null;
+  };
 }
 
 const RED = 0xd92d20;
@@ -41,6 +50,7 @@ function facts(p: NotificationPayload): [string, string][] {
   if (p.event === "incident.opened") {
     if (p.check.httpStatus !== null) rows.push(["HTTP status", String(p.check.httpStatus)]);
     if (p.check.errorMessage) rows.push(["Detail", truncate(p.check.errorMessage, 300)]);
+    if (p.check.diagnosis) rows.push(["Likely cause", truncate(p.check.diagnosis.summary, 300)]);
   } else {
     rows.push(["Failed checks", String(p.incident.failureCount)]);
     if (p.incident.resolvedAt) rows.push(["Duration", duration(p.incident.openedAt, p.incident.resolvedAt)]);

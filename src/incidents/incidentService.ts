@@ -54,6 +54,8 @@ export interface CheckSummary {
   errorMessage: string | null;
   httpStatus: number | null;
   latencyMs: number | null;
+  /** Short "is it me or them?" verdict, carried into alerts. */
+  diagnosis?: { verdict: string; summary: string } | null;
 }
 
 export interface MonitorSummary {
@@ -129,7 +131,7 @@ export async function applyCheckToIncidents(
       const incident = mapIncident(inserted.rows[0]);
       await tx.query(
         "INSERT INTO incident_events (incident_id, kind, check_id, details) VALUES ($1, 'opened', $2, $3::jsonb)",
-        [incident.id, check.id, JSON.stringify({ category: action.category, error: check.errorMessage })],
+        [incident.id, check.id, JSON.stringify({ category: action.category, error: check.errorMessage, verdict: check.diagnosis?.verdict ?? null })],
       );
       await enqueueIncidentNotifications(tx, "incident.opened", incident, monitor, check);
       return { action, incident };
@@ -210,7 +212,7 @@ export async function getIncidentDetail(db: Queryable, id: number) {
   // before the incident row was created.
   const evidence = await db.query(
     `SELECT id, status, failure_kind AS "failureKind", error_message AS "errorMessage", http_status AS "httpStatus",
-            latency_ms AS "latencyMs", started_at AS "startedAt"
+            latency_ms AS "latencyMs", started_at AS "startedAt", diagnosis->>'verdict' AS "verdict", diagnosis->>'evidence' AS "evidence"
        FROM checks
       WHERE monitor_id = $1
         AND id >= COALESCE($2::bigint, 0)

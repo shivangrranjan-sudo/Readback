@@ -43,6 +43,8 @@ x-app-env: &app-env
   AI_ANALYSIS_ENABLED: "false"
   CHECK_RETENTION_DAYS: ${CHECK_RETENTION_DAYS:-30}
   LOG_LEVEL: ${LOG_LEVEL:-info}
+  # "Is it me or them?": off until you trust the verdicts (see .env.live.example).
+  HOLD_ALERTS_WHEN_LOCAL: ${HOLD_ALERTS_WHEN_LOCAL:-false}
 
 services:
   postgres:

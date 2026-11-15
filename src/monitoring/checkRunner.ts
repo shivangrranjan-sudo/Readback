@@ -23,7 +23,8 @@ import type { ContractIssue, OperationValidator } from "../contract/openapi.ts";
 import { diffSchemas, hasBreaking, inferSchema, type SchemaChange, type SchemaNode } from "../contract/schemaInference.ts";
 import type { SsrfPolicy } from "../security/ssrf.ts";
 import { parsePath, pathsOverlap, resolvePath, type PathSegment } from "../contract/path.ts";
-import { httpRequest, RequestError, type HttpRequestOptions, type HttpResponse } from "./httpClient.ts";
+import { httpRequest, RequestError, type HttpRequestOptions, type HttpResponse, type PhaseTimings } from "./httpClient.ts";
+import type { Diagnosis } from "./diagnosis.ts";
 import { evaluateLatency, type LatencyBaseline, type LatencyVerdict } from "./latency.ts";
 import { runSetupStep, SetupStepError, type SetupStepRuntime } from "./setupStep.ts";
 
@@ -94,6 +95,10 @@ export interface CheckOutcome {
   /** Structure of the response body (no values). Null if no JSON body. */
   observedSchema: SchemaNode | null;
   latency: LatencyVerdict | null;
+  /** Where the time went in the final attempt (null if no request was made). */
+  timings: PhaseTimings | null;
+  /** "Is it me or them?" verdict for bad checks; filled in by the service layer. */
+  diagnosis: Diagnosis | null;
   startedAt: Date;
   finishedAt: Date;
 }
@@ -133,6 +138,8 @@ export async function runCheck(target: CheckTarget, deps: CheckDependencies): Pr
     schemaChanges: [],
     observedSchema: null,
     latency: null,
+    timings: null,
+    diagnosis: null,
     startedAt,
     finishedAt: startedAt,
   };
@@ -186,13 +193,17 @@ export async function runCheck(target: CheckTarget, deps: CheckDependencies): Pr
   }
 
   if (!res) {
-    if (lastError instanceof RequestError) return finish("failed", lastError.kind, lastError.message);
+    if (lastError instanceof RequestError) {
+      outcome.timings = lastError.timings;
+      return finish("failed", lastError.kind, lastError.message);
+    }
     return finish("failed", "network_error", lastError instanceof Error ? lastError.message : "Unknown error");
   }
 
   outcome.httpStatus = res.status;
   outcome.latencyMs = res.latencyMs;
   outcome.ttfbMs = res.ttfbMs;
+  outcome.timings = res.timings ?? null;
   outcome.responseBytes = res.body.length;
   outcome.finalUrl = res.finalUrl;
   const contentTypeHeader = res.headers["content-type"] ?? null;

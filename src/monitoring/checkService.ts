@@ -21,10 +21,14 @@ import { activeWindow } from "../maintenance/windows.ts";
 import { metrics } from "../lib/metrics.ts";
 import { runCheck, type CheckOutcome } from "./checkRunner.ts";
 import { computeBaseline } from "./latency.ts";
+import { diagnose, needsProbe, RESUME_WARMUP_SECONDS, slowestPhase, typicalTimings, type Diagnosis, type TypicalTimings } from "./diagnosis.ts";
+import type { PhaseTimings } from "./httpClient.ts";
 
 export type CheckTrigger = "manual" | "scheduled";
 
 const LATENCY_WINDOW = 100;
+/** Recent healthy checks used for "how long does each phase usually take". */
+const TIMINGS_WINDOW = 20;
 
 /**
  * How long a check may hold its monitor, as SQL over a monitors row. It must
@@ -130,7 +134,7 @@ async function performCheck(ctx: AppContext, monitor: Monitor): Promise<CheckOut
   const baseline = monitor.driftDetection ? await getCurrentBaseline(ctx.db, monitor.id) : null;
   const samples = await latencySamples(ctx.db, monitor);
 
-  return runCheck(
+  const outcome = await runCheck(
     {
       url: monitor.url,
       method: monitor.method,
@@ -156,6 +160,106 @@ async function performCheck(ctx: AppContext, monitor: Monitor): Promise<CheckOut
       request: ctx.httpRequest,
     },
   );
+  outcome.diagnosis = await diagnoseOutcome(ctx, monitor, outcome);
+  return outcome;
+}
+
+/**
+ * The "is it me or them?" verdict for a bad check. Runs outside any
+ * transaction (the reference-site check is network I/O) and can never fail
+ * the check itself: if diagnosing goes wrong, the check is stored without one.
+ */
+export async function diagnoseOutcome(
+  ctx: AppContext,
+  monitor: Pick<Monitor, "id" | "url">,
+  outcome: CheckOutcome,
+): Promise<Diagnosis | null> {
+  if (outcome.status === "passed") return null;
+  try {
+    const probe = ctx.connectivity && needsProbe(outcome) ? await ctx.connectivity() : null;
+    const typical = outcome.status === "degraded" ? typicalTimings(await recentTimings(ctx.db, monitor.id)) : null;
+    const resumed = outcome.status === "degraded" ? await recentResume(ctx.db, outcome.startedAt) : null;
+    const probeTypicalMs = probe ? await typicalReferenceMs(ctx.db) : null;
+    const recurrences = outcome.status === "degraded" && typical ? await slowStepRecurrences(ctx.db, monitor.id, outcome, typical) : 0;
+    return diagnose({
+      status: outcome.status,
+      failureKind: outcome.failureKind,
+      httpStatus: outcome.httpStatus,
+      errorMessage: outcome.errorMessage,
+      timings: outcome.timings,
+      host: new URL(monitor.url).host,
+      probe,
+      typical,
+      resumed,
+      probeTypicalMs,
+      recurrences,
+    });
+  } catch (err) {
+    ctx.logger.warn("could not diagnose check", { monitorId: monitor.id, error: err });
+    return null;
+  }
+}
+
+/**
+ * If Readback resumed watching after a gap shortly before `at`, how long ago
+ * and how long the gap was (null otherwise). See diagnosis.ts.
+ */
+async function recentResume(db: Queryable, at: Date): Promise<{ secondsAgo: number; gapSeconds: number | null } | null> {
+  const r = await db.query<{ ended_at: Date; gap_seconds: number }>(
+    `SELECT ended_at, extract(epoch FROM ended_at - started_at)::float AS gap_seconds
+       FROM observation_gaps WHERE ended_at <= $1 ORDER BY ended_at DESC LIMIT 1`,
+    [at],
+  );
+  const g = r.rows[0];
+  if (!g) return null;
+  const secondsAgo = (at.getTime() - new Date(g.ended_at).getTime()) / 1000;
+  return secondsAgo <= RESUME_WARMUP_SECONDS ? { secondsAgo, gapSeconds: g.gap_seconds } : null;
+}
+
+/**
+ * Median answer time of the fastest reference site over recent reference
+ * checks (needs 5). Each reference check counts once: when several monitors
+ * fail together they share one (same checkedAt), and counting it per monitor
+ * would let one bad moment outvote everything else.
+ */
+async function typicalReferenceMs(db: Queryable): Promise<number | null> {
+  const r = await db.query<{ fastest: number }>(
+    `SELECT fastest FROM (
+       SELECT DISTINCT ON (c.diagnosis->'probe'->>'checkedAt') c.id,
+              (SELECT min((t->>'latencyMs')::int) FROM jsonb_array_elements(c.diagnosis->'probe'->'targets') t
+                WHERE (t->>'reachable')::boolean) AS fastest
+         FROM checks c
+        WHERE jsonb_typeof(c.diagnosis->'probe') = 'object'
+        ORDER BY c.diagnosis->'probe'->>'checkedAt', c.id) p
+      ORDER BY id DESC LIMIT 50`,
+  );
+  const values = r.rows.map((x) => x.fastest).filter((v): v is number => typeof v === "number").sort((a, b) => a - b);
+  if (values.length < 5) return null;
+  const mid = Math.floor(values.length / 2);
+  return values.length % 2 ? values[mid]! : (values[mid - 1]! + values[mid]!) / 2;
+}
+
+/** Earlier slow checks of this monitor in the last 7 days whose slowest step was the same as this one's. */
+async function slowStepRecurrences(db: Queryable, monitorId: number, outcome: CheckOutcome, typical: TypicalTimings): Promise<number> {
+  const phase = slowestPhase(outcome.timings, typical)?.phase;
+  if (!phase) return 0;
+  const r = await db.query<{ n: number }>(
+    `SELECT count(*)::int AS n FROM checks
+      WHERE monitor_id = $1 AND status = 'degraded' AND started_at >= now() - interval '7 days'
+        AND diagnosis->'slowestPhase'->>'phase' = $2`,
+    [monitorId, phase],
+  );
+  return r.rows[0]?.n ?? 0;
+}
+
+async function recentTimings(db: Queryable, monitorId: number): Promise<PhaseTimings[]> {
+  const r = await db.query<{ timings: PhaseTimings }>(
+    `SELECT timings FROM checks
+      WHERE monitor_id = $1 AND status = 'passed' AND NOT in_maintenance AND timings IS NOT NULL
+      ORDER BY id DESC LIMIT ${TIMINGS_WINDOW}`,
+    [monitorId],
+  );
+  return r.rows.map((x) => x.timings);
 }
 
 function emptyOutcome(now: Date): CheckOutcome {
@@ -175,6 +279,8 @@ function emptyOutcome(now: Date): CheckOutcome {
     schemaChanges: [],
     observedSchema: null,
     latency: null,
+    timings: null,
+    diagnosis: null,
     startedAt: now,
     finishedAt: now,
   };
@@ -202,8 +308,9 @@ async function persistOutcome(
     const inserted = await tx.query<{ id: number }>(
       `INSERT INTO checks (monitor_id, trigger, status, failure_kind, error_message, http_status, latency_ms, ttfb_ms,
          content_type, response_bytes, final_url, attempts, assertion_results, contract_issues, schema_changes,
-         observed_schema, latency, baseline_id, started_at, finished_at, in_maintenance)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14::jsonb,$15::jsonb,$16::jsonb,$17::jsonb,$18,$19,$20,$21)
+         observed_schema, latency, baseline_id, started_at, finished_at, in_maintenance, timings, diagnosis)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14::jsonb,$15::jsonb,$16::jsonb,$17::jsonb,$18,$19,$20,$21,
+               $22::jsonb,$23::jsonb)
        RETURNING id`,
       [
         monitor.id, trigger, outcome.status, outcome.failureKind, outcome.errorMessage, outcome.httpStatus,
@@ -212,6 +319,8 @@ async function persistOutcome(
         JSON.stringify(outcome.schemaChanges), outcome.observedSchema ? JSON.stringify(outcome.observedSchema) : null,
         outcome.latency ? JSON.stringify(outcome.latency) : null, baseline?.id ?? null,
         outcome.startedAt, outcome.finishedAt, maintenance !== null,
+        outcome.timings ? JSON.stringify(outcome.timings) : null,
+        outcome.diagnosis ? JSON.stringify(outcome.diagnosis) : null,
       ],
     );
     const checkId = inserted.rows[0]!.id;
@@ -243,6 +352,15 @@ async function persistOutcome(
       }
     }
 
+    // Opt-in: a failure blamed on our own connection is recorded but doesn't
+    // count towards incidents (it says nothing about the API). The next check
+    // after the connection returns judges the API normally.
+    if (ctx.holdLocalFailures && outcome.status !== "passed" && outcome.diagnosis?.verdict === "local") {
+      await tx.query("UPDATE monitors SET last_status = $2, last_checked_at = now(), lease_expires_at = NULL WHERE id = $1", [monitor.id, outcome.status]);
+      ctx.logger.info("failure held back: likely our own connection", { monitorId: monitor.id, checkId });
+      return { checkId, outcome, transition: { action: { type: "none" as const }, incident: null }, maintenanceWindowId: null };
+    }
+
     const transition = await applyCheckToIncidents(tx, monitor, {
       id: checkId,
       status: outcome.status,
@@ -250,6 +368,7 @@ async function persistOutcome(
       errorMessage: outcome.errorMessage,
       httpStatus: outcome.httpStatus,
       latencyMs: outcome.latencyMs,
+      diagnosis: outcome.diagnosis ? { verdict: outcome.diagnosis.verdict, summary: outcome.diagnosis.summary } : null,
     });
 
     await tx.query("UPDATE monitors SET lease_expires_at = NULL WHERE id = $1", [monitor.id]);
