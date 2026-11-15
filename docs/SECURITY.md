@@ -26,6 +26,10 @@ Readback makes outbound HTTP requests to user-supplied URLs and stores credentia
 
 **Residual risk.** Public services *reachable from the server* are reachable by design. Deploy behind egress rules if the network has sensitive public-IP services. Keep the API token private: anyone with it can make the server issue requests.
 
+**Reference-site checks** ("is it me or them?", D24) are the only outbound requests not configured per monitor. They go to the operator-set `CONNECTIVITY_PROBE_URLS` (Cloudflare and Google by default; `none` disables them), through the same SSRF policy, as a plain GET with no credentials, headers or monitor data. Only the host name, reachability and timing are stored.
+
+**The contract lockfile** is committed, so it may never contain a credential: credential headers, credential-looking query parameters, and credential-looking fields in request bodies (including a login step's body, such as `password`) must be `${ENV}` references, checked when the file is written and when it is read. `GET /api/contracts` decrypts a monitor's login step only to describe it (whether it has a body, which headers carry credentials); the values never leave the server. `lock verify` refuses private and loopback destinations unless `--allow-host` names them, because the file can be edited by a pull request while CI holds secrets.
+
 ## 2. Credentials at rest
 
 - Monitor auth (bearer token, custom header, basic auth) is encrypted with **AES-256-GCM**:

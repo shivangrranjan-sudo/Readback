@@ -23,6 +23,10 @@ check #2: FAILED  HTTP 200 in 3ms
 - **Evaluates user-defined assertions** on the body (nested and wildcard paths), status, headers and latency. Each result reports expected vs actual.
 - **Classifies failures** as timeout, network error, HTTP error, wrong content type, invalid JSON, contract violation, assertion failure, schema drift or latency anomaly. An HTTP 200 is never automatically "healthy".
 - **Spots latency regressions per endpoint** using robust statistics (median/MAD) rather than one global threshold. Slow is reported as *degraded*, which is different from *down*.
+- **Answers "is it me or them?"** Every check records where its time went (address lookup, connecting, secure handshake, waiting for the server, download). When a check can't reach an API, Readback asks two unrelated reference sites at the same moment. Every bad check gets a verdict: *your side* (your own connection is down or slow), *their side* (their server, DNS or response), or *unclear*, with the evidence. The verdict goes into alerts too.
+- **Reads deprecation warnings nobody reads.** Many APIs announce shutdowns in `Deprecation` and `Sunset` response headers. Readback shows "Sunset in 43 days" on the monitor, notes it in the activity feed, and `lock verify --fail-on-sunset 30` can fail CI before the date.
+- **Notices values changing meaning.** A field that keeps its shape but starts arriving `null` or empty (a list of results that is suddenly always `[]`) is reported as a value change. Only counts are stored, never the values.
+- **Knows when it wasn't watching.** Uptime can only count checks that ran, so a laptop that slept all night shows "100%" over a day it watched for half of. Readback records every period no worker was running, shows it as a hatched band on the timeline, puts "watched 56%" next to uptime, warns when nothing is being checked right now, and flags incidents that overlap a blind spot.
 - **Manages the incident lifecycle.** Thresholded open, one incident per ongoing problem, category changes, recovery and history, with deduplication guaranteed by the database.
 - **Sends alerts** for incident open/resolve to Slack, Discord or any webhook. Generic webhooks are signed with HMAC; all are delivered through a transactional outbox, retried with backoff, and every attempt is logged.
 - **Schedules checks in the background** with per-monitor intervals, jitter, bounded retries and no overlapping runs. It scales to multiple workers using PostgreSQL `SKIP LOCKED`.
@@ -146,11 +150,14 @@ const user = (await res.json()) as GithubUser;   // optional and nullable fields
 - **Only what you read counts.** With `--consume`, a change to a field your code doesn't use is reported but doesn't fail the build.
 - **When an API changes on purpose,** `lock update <key>` records the new shape (extending the old one, so a field seen as `null` last week isn't forgotten) and prints exactly what changed; then `types` regenerates the types and the diff shows up in review.
 - **Start from real history.** `lock pull --server <url>` imports the shapes a running Readback has already learned, with credentials replaced by `${ENV}` references.
+- **The fields your code reads, found from the code.** `lock scan src --write` uses the TypeScript compiler to follow every property access through the generated types and records exactly those paths as the consumed fields; `lock scan --check` fails CI when they drift apart.
+- **APIs behind a login** work too: `--login-url`, `--login-body` and `--use "Authorization: Bearer {body:$.token}"` run a login request first, with the password as an `${ENV}` reference.
+- **Used on this repository.** [`examples/consumer`](examples/consumer) locks the four public APIs the live stack watches, and [a workflow](.github/workflows/contracts.yml) verifies them daily. See [docs/CI-CONTRACTS.md](docs/CI-CONTRACTS.md) to do the same in your project.
 - **No secrets in the file.** Credentials must be written as environment references (`--header 'Authorization: Bearer ${GITHUB_TOKEN}'`); a lockfile containing a plain-text credential is refused on write and on read.
 
 ## Engineering decisions
 
-Full write-ups are in [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D22). In short:
+Full write-ups are in [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D28). In short:
 
 - **OpenAPI is the primary contract** because it states intent explicitly. Inferred schemas are a fallback for the many APIs without accurate specs.
 - **Inferred baselines learn, then freeze.**
@@ -181,7 +188,7 @@ src/
   incidents/     state machine + transactional application
   notifications/ outbox, channels, Slack/Discord/webhook formatting, dispatcher
   status/        public status page data
-  cli/           command-line contract checks for CI
+  cli/           command-line contract checks, the contract lockfile and the code scan
   security/      SSRF policy, credential encryption
   worker/        Postgres-backed scheduler
   http/          Express app, routes, live-update stream, rate limiting
@@ -190,18 +197,21 @@ migrations/      SQL schema
 demo-api/        controllable fixture API + example OpenAPI spec
 web/             React dashboard (Vite)
 test/            unit, network, integration and PostgreSQL concurrency tests
+e2e/             browser tests (Playwright) against a seeded Readback
+examples/        a consumer project using the contract lockfile (verified daily in CI)
 scripts/         demo walkthrough, secret scanner, AI evaluation harness
 ```
 
 ## Testing
 
 ```bash
-npm test                                   # 218 tests: unit, SSRF/network, CLI, end-to-end over HTTP (embedded Postgres)
-TEST_DATABASE_URL=postgres://… npm test    # the same suite on real PostgreSQL, + 3 concurrency tests (221)
+npm test                                   # 292 tests: unit, SSRF/network, CLI, end-to-end over HTTP (embedded Postgres)
+TEST_DATABASE_URL=postgres://… npm test    # the same suite on real PostgreSQL, + 3 concurrency tests
+npm run test:e2e                           # 10 browser tests (Playwright; build the dashboard first: cd web && npm run build)
 npm run eval:ai -- --fake                  # validate the AI evaluation harness (no API calls)
 npm run eval:ai -- --live                  # evaluate the real model (needs an API key; costs money)
 npm run typecheck
 npm run check-secrets
 ```
 
-CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs typecheck, tests and build. It also runs migrations, the full test suite and the demo against PostgreSQL 17, plus gitleaks, the built-in secret scan, `npm audit` and a Docker build.
+CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs typecheck, tests, build and the browser tests. It also runs migrations, the full test suite and the demo against PostgreSQL 17, plus gitleaks, the built-in secret scan, `npm audit` and a Docker build.

@@ -22,9 +22,10 @@ Unauthenticated: `GET /health` (liveness), `GET /ready` (database reachable) and
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/api/dashboard` | Per-monitor summary: last status, last 30 results and their latencies, open incident, drift count, next run, checks and uptime over the last 24 h |
-| GET | `/api/timeline?minutes=60` | Every check of every monitor in the last 5–1440 minutes, oldest first (at most 5,000; `truncated` says when the cap was hit) |
-| GET | `/api/activity?limit=25` | Newest-first feed: incidents opened/resolved/re-categorised, schema drift first seen, alerts delivered/failed, maintenance started, monitors created |
+| GET | `/api/dashboard` | Per-monitor summary: last status, last 30 results and their latencies, open incident, drift count, next run, checks and uptime over the last 24 h, plus `coverage24h` (% of the last 24 h Readback was running) and `missedChecks24h` |
+| GET | `/api/timeline?minutes=60` | Every check of every monitor in the last 5–1440 minutes, oldest first (at most 5,000; `truncated` says when the cap was hit), and the observation `gaps` in that window |
+| GET | `/api/activity?limit=25` | Newest-first feed: incidents opened/resolved/re-categorised, schema drift first seen, alerts delivered/failed, maintenance started, monitors created, `observer.gap` (Readback wasn't running; `detail` = seconds), `deprecation.announced` (`detail` = sunset date, `title` = provider link) and `value_drift.detected` (`title` = path, `detail` = kind) |
+| GET | `/api/coverage?hours=24` | Was Readback watching? See [Observation coverage](#observation-coverage) |
 | GET | `/api/monitors` | List monitors |
 | POST | `/api/monitors` | Create (see body below) |
 | GET | `/api/monitors/:id` | Monitor + current baseline summary |
@@ -137,9 +138,32 @@ The setup request runs before every check, through the same SSRF policy and limi
   "assertionResults": [ … ],
   "schemaChanges": [{ "kind": "property_renamed", "severity": "breaking", "path": "$.name", "from": "$.name", "to": "$.fullName", "message": "…" }],
   "observedSchema": { "types": ["object"], "properties": { … }, "required": [ … ] },
-  "latency": { "anomalous": false, "reason": "within normal range (threshold 210ms)", … }
+  "latency": { "anomalous": false, "reason": "within normal range (threshold 210ms)", … },
+  // Where the time went, in ms (null = phase didn't happen: no DNS for an IP, no TLS for http)
+  "timings": { "dnsMs": 12, "connectMs": 20, "tlsMs": 31, "waitMs": 18, "downloadMs": 3, "failedDuring": null },
+  // "Is it me or them?" (null for passing checks); see below
+  "diagnosis": { "verdict": "remote", "summary": "Their side: the API answered, but the response broke the contract.", "reasons": [ … ], "slowestPhase": null, "probe": null },
+  // Results of the neighbouring checks (single-check endpoints only): a failure between two passes was a one-off
+  "previousStatus": "passed", "nextStatus": "passed"
 }
 ```
+
+List endpoints include `verdict` (the diagnosis verdict alone) instead of the full `diagnosis`.
+
+### "Is it me or them?" (`diagnosis`)
+
+Every bad check (failed or degraded) gets a verdict:
+
+| `verdict` | Meaning |
+|---|---|
+| `remote` | Their side: the API answered with an error or a broken contract; or it couldn't be reached while the reference sites could (the summary names the phase); or, for a slow check, their server was slow to answer, or connecting/the TLS handshake to them was slow while the reference sites answered at their usual speed ("on the way to their servers") |
+| `local` | Your side: the reference sites didn't answer either; or, for a slow check, they were clearly slower than their usual speed (3x and +250 ms, or over 1 s), or somewhat slower (2x and +100 ms) while the address lookup or several network steps were slow; or the check ran within 3 minutes of Readback resuming after a gap with the extra time in DNS/connect/TLS (the network was still waking up) |
+| `config` | Readback's own settings stopped the check (blocked destination, unusable configuration) |
+| `unclear` | Not enough evidence either way, said plainly: no reference check was made, or only the address lookup was slow while your connection was fine (their DNS or your resolver) |
+
+`evidence` says how much the evidence supports the verdict: `strong` (measured directly, or independent signals agree), `moderate` (one good signal, or not measured at the same instant; the summary then starts "Probably …") or `weak` (with `unclear`). List endpoints include it next to `verdict`.
+
+`probe` shows the reference-site check when one was made: `{ reachable, slow, targets: [{ host, reachable, latencyMs, error }] }`. Reference sites are asked only when the API wasn't reached or was slow, with one shared result per 30 seconds. They default to Cloudflare and Google; set `CONNECTIVITY_PROBE_URLS` to change them, or to `none` to disable. For a slow check, `slowestPhase` (`{ phase, ms, typicalMs }`) is the phase that grew most against the monitor's recent healthy checks. The verdict is advisory: it is recorded and added to alerts as "Likely cause", but doesn't change when incidents open.
 
 ### Test before saving
 
@@ -179,8 +203,9 @@ omittedSecrets:
 | POST | `/api/monitors/:id/baselines/reset` | Supersede the current baseline and relearn |
 | GET | `/api/monitors/:id/drifts?status=open\|accepted\|superseded` | Drift records |
 | GET | `/api/drifts/:id` | One drift |
+| GET | `/api/monitors/:id/value-drifts` | Value changes: fields that started arriving `null` or empty → `{ valueDrifts: [{ path, kind: "became_null"\|"became_empty", beforeRate, afterRate, status: "open"\|"resolved", firstSeenAt, resolvedAt }] }`. Counts only; no values are stored |
 | POST | `/api/drifts/:id/accept` | Accept: creates baseline version N+1 → `{ drift, baseline }` |
-| GET | `/api/contracts` | Every monitor's request settings and learned shape, for `readback lock pull` → `{ contracts: [...] }` |
+| GET | `/api/contracts` | Every monitor's request settings and learned shape, for `readback lock pull` → `{ contracts: [...] }`. A login step is described without its secrets: `setupStep: { url, method, headers, extract, hasBody, authHeaderNames }` |
 
 Each contract has `name`, `method`, `url`, `headers` (non-secret only), `requestBody`, `auth` (the kind, e.g. `{ "type": "bearer" }`, never the value), `hasSetupStep`, `expectedStatusCodes`, `schemaIgnorePaths`, `consumedPaths`, `driftDetection` and `baseline` (`{ status, version, sampleCount, schema }` or `null`).
 
@@ -219,12 +244,39 @@ Changes are classified from the perspective of a **client** of the API:
 
 Checks keep running during a window and are stored with `inMaintenance: true`. They don't open, continue or resolve incidents, send alerts, change streak counters, feed latency or schema baselines, or count toward uptime.
 
+## Deprecation announcements
+
+Every response's `Deprecation`, `Sunset` and `Link` (`rel="deprecation"` or `rel="sunset"`) headers are read. A monitor (and its `/api/dashboard` row) carries the latest announcement, or `null`:
+
+```jsonc
+"deprecation": { "deprecated": true, "since": "2026-01-01T00:00:00.000Z", "sunset": "2026-12-14T00:00:00.000Z", "link": "https://dev.example.com/v2-migration" }
+```
+
+A check that carries an announcement still passes. Each distinct announcement appears once in the activity feed.
+
+## Observation coverage
+
+`GET /api/coverage?hours=24` (1–2160) answers "was Readback watching?":
+
+```jsonc
+{
+  "hours": 24, "from": "…", "to": "…",
+  "observer": { "running": true, "watchingSince": "2026-11-14T09:25:49Z", "lastSeenAt": "…" },  // null before any worker has run
+  "coveragePct": 62.4,            // share of the window Readback was running
+  "blindSeconds": 32605, "missedChecks": 162,
+  "gaps": [{ "id": 1, "startedAt": "…", "endedAt": "…", "source": "heartbeat", "durationSeconds": 32605, "missedChecks": 162 }],
+  "monitors": [{ "monitorId": 1, "name": "GitHub", "coveragePct": 62.4, "blindSeconds": 32605, "missedChecks": 36 }]
+}
+```
+
+Each running worker refreshes a shared heartbeat every 15 s; a silence longer than 2 minutes is recorded as a gap. An ongoing gap (no worker running now) has `id: null` and `endedAt: null`. Gaps with `source: "check_history"` were inferred once, at upgrade time, from silences in older check history. A monitor's coverage counts from when it was created; `missedChecks` estimates the scheduled checks that didn't run.
+
 ## Incidents
 
 | Method | Path | Description |
 |---|---|---|
 | GET | `/api/incidents?status=open\|resolved&monitorId=&limit=` | List |
-| GET | `/api/incidents/:id` | `{ incident, events, evidence, notifications }` |
+| GET | `/api/incidents/:id` | `{ incident, events, evidence, notifications, blindSpots }`; `blindSpots` are periods Readback wasn't running during the incident or just before it opened |
 | POST | `/api/incidents/:id/analysis[?force=true]` | AI analysis (if enabled); reused when evidence is unchanged |
 | GET | `/api/incidents/:id/analysis` | Latest stored analysis |
 

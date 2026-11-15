@@ -161,6 +161,54 @@ Monitoring tells you an API changed; it doesn't tell your code. Hand-written typ
 - **Repo content doesn't choose where secrets go.** `lock add` may call the host typed on the command line (as `check` does, D17). `verify` and `update` read URLs from a file a pull request can edit, so private and loopback addresses stay blocked unless `--allow-host` names them. That stops a PR from aiming CI's secrets at an internal address such as a cloud metadata endpoint. A PR can still change where a public request goes, so lockfile changes deserve the same review as code (GitHub doesn't give secrets to fork PRs).
 - **Not reproduced yet:** monitors with a login step (`setupStep`) are skipped by `lock pull`.
 
+## D23. Knowing when Readback wasn't watching
+
+Uptime is computed from the checks that ran. When the machine running Readback sleeps or is switched off, no checks run, nothing fails, and the numbers quietly describe only the hours it was awake. The first overnight test showed exactly that: a nine-hour hole that no screen mentioned.
+
+- **A heartbeat, not inference.** Each worker refreshes one shared row every 15 seconds. A worker that finds it older than 2 minutes knows nobody was running in between and records that period as a gap. Times come from the database clock, so workers on different machines agree.
+- **One row for all workers.** A gap is recorded only when every worker was down, and a row lock means exactly one of them records it.
+- **Measured going forward, inferred once for the past.** The upgrade scans existing check history for silences longer than twice the longest monitor interval (and at least 30 minutes), which normal scheduling can't produce, and labels them `check_history` so they are never confused with measured gaps.
+- **Everything else is derived when read.** Coverage percentages, missed-check estimates, the "not running right now" warning and incident blind spots are computed from the gaps; nothing else is stored. A monitor's coverage window starts when it was created.
+- **Uptime keeps its meaning.** It still counts only checks that ran; coverage is shown beside it rather than mixed into it, because "down" and "unknown" are different facts.
+
+## D24. "Is it me or them?"
+
+A failed check means one of two very different things: the API has a problem (tell the provider, work around it), or the machine running Readback lost its connection (nothing is wrong with the API). Readback now separates them and says how sure it is.
+
+- **Phase timings for every check.** Each request records how long the address lookup, connection, TLS handshake, server wait and download took, and which phase a failure happened in. Every check opens a fresh socket, so these are real measurements, not estimates. A slow check is attributed to the phase that grew most against this monitor's recent healthy checks (median of the last 20).
+- **A control measurement.** When a check couldn't reach the API (or was slow), two unrelated, highly available reference sites (Cloudflare and Google by default, `CONNECTIVITY_PROBE_URLS`) are asked at the same moment. Any HTTP answer counts: only the network path is tested. If none answer, the problem is local. The result is cached for 30 seconds, so a dropped connection that fails every monitor costs one probe, not one per monitor.
+- **Rules, not guesses.** A response of any kind proves the path works, so HTTP errors and contract failures are always "their side" and need no probe. "Unclear" is a valid answer (no probe configured, or our own connection is slow too) and is said plainly rather than forced into a verdict. The rules are a pure function with a unit test for each.
+- **Just woke up.** A slow check within 3 minutes of Readback resuming after a gap, with the extra time in DNS/connect/TLS, is "your side": found on the live stack, where the first checks after a laptop woke had DNS at 1.5-1.8 s (usually 30 ms) and reference sites at 1.4-1.7 s, then everything was normal. Reference sites count as slow above 1 s (they normally answer in 100-250 ms).
+- **Relative, not absolute, and learned from real data.** A day of live checks left most slow checks "unclear", and they fell into clear patterns. So: (1) the reference sites' speed is compared with their own usual speed (median of past reference checks, each shared check counted once), because 600 ms is a 5x slowdown on a home connection yet under any fixed limit; (2) reference sites over 2x slower, together with a slow address lookup or several slow network steps at once, mean our connection is sluggish; (3) a slow connect or TLS step to one host while the reference sites are at their usual speed is "their side, on the way to their servers" (their hosting, load balancer or the route to it), e.g. httpbin's connect step taking ~775 ms instead of ~244 ms three times, the same extra ~530 ms each time; (4) recurring patterns are named in the evidence. "Unclear" remains only for a slow address lookup with a healthy connection (their DNS or your resolver) and when no reference check was made.
+- **A likely cause, with its evidence strength.** A verdict is an inference, not a measurement, so each one carries `evidence`: *strong* (measured directly, such as an HTTP error or only their server's own step being slow; or independent signals agreeing, such as reference sites several times slower plus slowness across several network steps, or a wake-up plus slow reference sites; or a pattern that keeps repeating), *moderate* (one good signal, or signals not taken at the same instant: the reference check runs just after the request), or *weak* (with "unclear"). Only strong evidence is worded flatly ("Your side: …"); moderate is "Probably your side: …". "Your side" names the shared path (this computer, its Wi-Fi, the router, the provider) rather than claiming one of them.
+- **Shadow mode first.** The verdict is recorded on the check, shown in the dashboard and added to alerts ("Likely cause: …"), but it does not yet change whether incidents open or alerts are sent. Suppressing "your side" incidents would be the next step, once enough real verdicts have been observed to trust it.
+- **Privacy.** Reference checks send a plain GET with no credentials, headers or monitor data; only their host names and timings are stored.
+
+## D25. The lockfile in practice: logins, a real consumer, and a daily check
+
+- **Logins.** An entry may carry a `setup` request (typically a login) whose response supplies headers, exactly like a monitor's setup step and run by the same code. The no-secrets rule now also covers request bodies: a JSON or form field named like `password`, `client_secret` or `api_key` must be an `${ENV}` reference. `lock pull` reproduces a monitor's login step without its secrets: the body becomes `${KEY_LOGIN_BODY}` and credential headers become references; the server only reveals *whether* a body exists and the *names* of credential headers.
+- **Dogfooding.** `examples/consumer` is a real program using the generated types, and `.github/workflows/contracts.yml` verifies it every day against the live APIs. A feature that is only tested against the demo API is easy to get subtly wrong; this one runs on real data continuously.
+
+## D26. Consumed fields come from the code
+
+`consumedPaths` is what keeps the lockfile from failing CI on changes the project doesn't care about, but a hand-written list goes stale. Since the code reads responses through the generated types, the TypeScript compiler already knows exactly which properties it touches.
+
+- **How.** `lock scan` builds a program from the project's files, and for every property access, element access with a string, and destructuring, asks the type checker where the property was declared. A declaration inside the generated types file is walked up to its interface, which gives the lockfile key (interface name) and the JSON path (`$.slideshow.slides[*].title`).
+- **Only the deepest read counts.** `data.current.temperature_2m` records `$.current.temperature_2m`, not `$.current`; array methods (`.map`, `.filter`...) pass through to the elements. When an object is used whole (stored, passed on, `...rest`), its own path is recorded, which marks its whole subtree as used: when unsure, the scanner errs towards "this matters".
+- **Checked in CI.** `lock scan --check` fails when the lockfile and the code disagree, in either direction.
+- **No new runtime dependency.** TypeScript is imported only when the command runs, from the consuming project's own dev dependencies.
+
+## D27. Deprecation and value changes: signals, not failures
+
+- **Deprecation/Sunset headers** (RFC 9745, RFC 8594, and the older `Deprecation: true` form) are parsed on every response. The latest announcement is kept on the monitor; each distinct one is recorded once (dates compared by day, because some APIs compute "now + 30 days" per request). A check that carries one still passes: nothing is broken yet. The dashboard shows a small tag only on affected monitors, and `lock verify --fail-on-sunset <days>` lets CI fail ahead of the date.
+- **Value drift without values.** Each check stores, per field path, how often the field appeared, how often it was `null`, and how often it was empty. A finding opens when a field that was almost never null/empty (at most 5% of the earlier checks) is mostly so in the last 10 (at least 60%), and resolves when that drops to 10%. Only the outermost path is reported (`$.items` became empty, not also every field inside it). Findings are informational: shown on the monitor's schema tab and in the activity feed, never failing a check.
+
+## D28. Acting on the verdict, carefully; and being told about gaps
+
+- **Holding back "your side" failures is opt-in** (`HOLD_ALERTS_WHEN_LOCAL`, default off). When on, a failure whose verdict is "local" is recorded but doesn't count towards an incident: it says nothing about the API, and the next check after the connection returns judges the API normally. It stays off by default until the verdicts have proved reliable on real data (D24).
+- **"While you were away".** When the dashboard opens after a gap, a notice in the top-right corner says when Readback wasn't running and roughly how many checks didn't run, once per gap (remembered in the browser). It replaces a chat alert for the same event: during a gap nothing can be sent, and on return the person who cares is usually the one opening the dashboard.
+- **Browser tests.** Playwright drives the real dashboard against a seeded Readback (`e2e/`), asserting on what a person sees (the method stays on one line, tooltips name the day, the notice doesn't cover the page's buttons) rather than on screenshots, so they catch layout regressions without breaking on a font update.
+
 ## D10. What is deliberately not implemented
 
 - **Multi-tenancy, users and RBAC.** A single bearer token protects the API.

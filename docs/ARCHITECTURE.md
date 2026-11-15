@@ -47,14 +47,17 @@ flowchart LR
    | Latency vs baseline | `latency_anomaly` → status **degraded** |
 
    Later stages still run where they can, so a stored check shows *all* contract issues, assertion results and schema changes, not just the first.
-5. **Persist.** If a maintenance window is active, the check is stored with `in_maintenance = true` and steps after the insert are skipped (incidents, streaks, baselines, drift). Otherwise one transaction does all of the following, starting with `SELECT … FOR UPDATE` on the monitor:
+
+   The HTTP client also records **phase timings** (DNS, connect, TLS, server wait, download) and which phase a failure happened in.
+5. **Diagnose** ([diagnosis.ts](../src/monitoring/diagnosis.ts)). For a bad check, still outside any transaction: if the API wasn't reached or was slow, ask the reference sites ([connectivity.ts](../src/monitoring/connectivity.ts), one shared result per 30 s), then apply the rules that give the "is it me or them?" verdict.
+6. **Persist.** If a maintenance window is active, the check is stored with `in_maintenance = true` and steps after the insert are skipped (incidents, streaks, baselines, drift). Otherwise one transaction does all of the following, starting with `SELECT … FOR UPDATE` on the monitor:
    - inserts the check,
    - feeds the learning baseline or records drift,
    - applies the incident transition and writes outbox rows,
    - updates the streak counters and releases the lease.
 
    Network I/O never happens inside a transaction.
-6. **Notify.** The worker's dispatcher delivers outbox rows to webhooks, with HMAC signatures, exponential backoff and a per-attempt log.
+7. **Notify.** The worker's dispatcher delivers outbox rows to webhooks, with HMAC signatures, exponential backoff and a per-attempt log.
 
 ## Modules
 
@@ -73,14 +76,21 @@ flowchart LR
 | `src/incidents/incidentService.ts` | Applies transitions in the DB; incident queries |
 | `src/notifications/*` | Outbox, channels, webhook dispatcher |
 | `src/contract/specDiff.ts` | OpenAPI version comparison, classified by client impact |
+| `src/contract/lockfile.ts`, `typegen.ts` | Contract lockfile format (incl. login steps, no-secrets rule) and TypeScript generation |
+| `src/contract/usage.ts` | `lock scan`: the fields code reads, found with the TypeScript type checker |
+| `src/contract/deprecation.ts` | Deprecation / Sunset / Link header parsing |
+| `src/contract/valueStats.ts` | Value drift: per-path presence/null/empty counts and the comparison rule |
 | `src/monitoring/setupStep.ts` | Login-style setup request and value extraction |
+| `src/monitoring/connectivity.ts` | Reference-site check: is our own connection working? (cached, shared) |
+| `src/monitoring/diagnosis.ts` | "Is it me or them?" rules: verdict from response, failed phase, reference check and typical phase times |
+| `src/monitoring/coverage.ts` | Worker heartbeat, observation gaps, coverage and missed-check estimates |
 | `src/maintenance/retention.ts` | Hourly rollups, retention deletes, long-term history |
 | `src/maintenance/windows.ts` | Maintenance windows |
 | `src/ai/*` | Evidence builder, analysis schema, grounding validator, Anthropic analyzer, storage |
 | `src/lib/metrics.ts`, `src/http/metricsEndpoint.ts` | Prometheus metrics |
 | `src/security/ssrf.ts` | Address policy and DNS-lookup enforcement |
 | `src/security/secrets.ts` | AES-256-GCM key ring |
-| `src/worker/scheduler.ts` | Claim loop, concurrency limit, graceful shutdown |
+| `src/worker/scheduler.ts` | Heartbeat, claim loop, concurrency limit, graceful shutdown |
 | `src/http/*` | Express app, auth, validation, routes |
 | `src/db/*` | Driver adapters (pg / PGlite) and migrations |
 | `demo-api/` | Controllable fixture API and webhook receiver |
@@ -103,6 +113,8 @@ erDiagram
   monitors ||--o{ maintenance_windows : "silenced by"
   incidents ||--o{ incident_analyses : "AI (advisory)"
 ```
+
+Four small tables sit outside this diagram: `observer_heartbeat` (one row every worker refreshes) and `observation_gaps` (periods no worker was running), see D23; `deprecation_notices` (each distinct Deprecation/Sunset announcement) and `value_drifts` (fields that started arriving null or empty), see D27. Checks also store `timings`, `diagnosis` and `value_stats` (counts only).
 
 The worker also runs **retention** hourly: it rolls up completed hours, then deletes raw checks older than the retention period whose hour is rolled up and that aren't incident evidence.
 
