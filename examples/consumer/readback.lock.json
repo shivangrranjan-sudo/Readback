@@ -1,0 +1,220 @@
+{
+  "lockfileVersion": 1,
+  "apis": {
+    "github-rest-api": {
+      "name": "GitHub REST API",
+      "method": "GET",
+      "url": "https://api.github.com/",
+      "expectStatus": [200],
+      "consumedPaths": ["$.rate_limit_url"],
+      "samples": 5,
+      "schema": {
+        "types": ["object"],
+        "required": [
+          "authorizations_url",
+          "code_search_url",
+          "commit_search_url",
+          "current_user_authorizations_html_url",
+          "current_user_repositories_url",
+          "current_user_url",
+          "emails_url",
+          "emojis_url",
+          "events_url",
+          "feeds_url",
+          "followers_url",
+          "following_url",
+          "gists_url",
+          "hub_url",
+          "issue_search_url",
+          "issues_url",
+          "keys_url",
+          "label_search_url",
+          "notifications_url",
+          "organization_repositories_url",
+          "organization_teams_url",
+          "organization_url",
+          "public_gists_url",
+          "rate_limit_url",
+          "repository_search_url",
+          "repository_url",
+          "starred_gists_url",
+          "starred_url",
+          "topic_search_url",
+          "user_organizations_url",
+          "user_repositories_url",
+          "user_search_url",
+          "user_url"
+        ],
+        "properties": {
+          "authorizations_url": { "types": ["string"] },
+          "code_search_url": { "types": ["string"] },
+          "commit_search_url": { "types": ["string"] },
+          "current_user_authorizations_html_url": { "types": ["string"] },
+          "current_user_repositories_url": { "types": ["string"] },
+          "current_user_url": { "types": ["string"] },
+          "emails_url": { "types": ["string"] },
+          "emojis_url": { "types": ["string"] },
+          "events_url": { "types": ["string"] },
+          "feeds_url": { "types": ["string"] },
+          "followers_url": { "types": ["string"] },
+          "following_url": { "types": ["string"] },
+          "gists_url": { "types": ["string"] },
+          "hub_url": { "types": ["string"] },
+          "issue_search_url": { "types": ["string"] },
+          "issues_url": { "types": ["string"] },
+          "keys_url": { "types": ["string"] },
+          "label_search_url": { "types": ["string"] },
+          "notifications_url": { "types": ["string"] },
+          "organization_repositories_url": { "types": ["string"] },
+          "organization_teams_url": { "types": ["string"] },
+          "organization_url": { "types": ["string"] },
+          "public_gists_url": { "types": ["string"] },
+          "rate_limit_url": { "types": ["string"] },
+          "repository_search_url": { "types": ["string"] },
+          "repository_url": { "types": ["string"] },
+          "starred_gists_url": { "types": ["string"] },
+          "starred_url": { "types": ["string"] },
+          "topic_search_url": { "types": ["string"] },
+          "user_organizations_url": { "types": ["string"] },
+          "user_repositories_url": { "types": ["string"] },
+          "user_search_url": { "types": ["string"] },
+          "user_url": { "types": ["string"] }
+        }
+      }
+    },
+    "httpbin-json": {
+      "name": "httpbin JSON",
+      "method": "GET",
+      "url": "https://httpbin.org/json",
+      "expectStatus": [200],
+      "consumedPaths": ["$.slideshow.slides[*].title", "$.slideshow.title"],
+      "samples": 5,
+      "schema": {
+        "types": ["object"],
+        "required": ["slideshow"],
+        "properties": {
+          "slideshow": {
+            "types": ["object"],
+            "required": ["author", "date", "slides", "title"],
+            "properties": {
+              "author": { "types": ["string"] },
+              "date": { "types": ["string"] },
+              "slides": {
+                "types": ["array"],
+                "items": {
+                  "types": ["object"],
+                  "required": ["title", "type"],
+                  "properties": {
+                    "items": {
+                      "types": ["array"],
+                      "items": { "types": ["string"] }
+                    },
+                    "title": { "types": ["string"] },
+                    "type": { "types": ["string"] }
+                  }
+                }
+              },
+              "title": { "types": ["string"] }
+            }
+          }
+        }
+      }
+    },
+    "open-meteo-forecast": {
+      "name": "Open-Meteo forecast",
+      "method": "GET",
+      "url": "https://api.open-meteo.com/v1/forecast?latitude=52.52&longitude=13.41&current=temperature_2m,wind_speed_10m",
+      "expectStatus": [200],
+      "consumedPaths": [
+        "$.current.temperature_2m",
+        "$.current.wind_speed_10m",
+        "$.current_units.temperature_2m",
+        "$.current_units.wind_speed_10m"
+      ],
+      "samples": 5,
+      "schema": {
+        "types": ["object"],
+        "required": [
+          "current",
+          "current_units",
+          "elevation",
+          "generationtime_ms",
+          "latitude",
+          "longitude",
+          "timezone",
+          "timezone_abbreviation",
+          "utc_offset_seconds"
+        ],
+        "properties": {
+          "current": {
+            "types": ["object"],
+            "required": ["interval", "temperature_2m", "time", "wind_speed_10m"],
+            "properties": {
+              "interval": { "types": ["number"] },
+              "temperature_2m": { "types": ["number"] },
+              "time": { "types": ["string"] },
+              "wind_speed_10m": { "types": ["number"] }
+            }
+          },
+          "current_units": {
+            "types": ["object"],
+            "required": ["interval", "temperature_2m", "time", "wind_speed_10m"],
+            "properties": {
+              "interval": { "types": ["string"] },
+              "temperature_2m": { "types": ["string"] },
+              "time": { "types": ["string"] },
+              "wind_speed_10m": { "types": ["string"] }
+            }
+          },
+          "elevation": { "types": ["number"] },
+          "generationtime_ms": { "types": ["number"] },
+          "latitude": { "types": ["number"] },
+          "longitude": { "types": ["number"] },
+          "timezone": { "types": ["string"] },
+          "timezone_abbreviation": { "types": ["string"] },
+          "utc_offset_seconds": { "types": ["number"] }
+        }
+      }
+    },
+    "youtube-oembed": {
+      "name": "YouTube oEmbed",
+      "method": "GET",
+      "url": "https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=dQw4w9WgXcQ&format=json",
+      "consumedPaths": ["$.author_name", "$.title"],
+      "samples": 5,
+      "schema": {
+        "types": ["object"],
+        "required": [
+          "author_name",
+          "author_url",
+          "height",
+          "html",
+          "provider_name",
+          "provider_url",
+          "thumbnail_height",
+          "thumbnail_url",
+          "thumbnail_width",
+          "title",
+          "type",
+          "version",
+          "width"
+        ],
+        "properties": {
+          "author_name": { "types": ["string"] },
+          "author_url": { "types": ["string"] },
+          "height": { "types": ["number"] },
+          "html": { "types": ["string"] },
+          "provider_name": { "types": ["string"] },
+          "provider_url": { "types": ["string"] },
+          "thumbnail_height": { "types": ["number"] },
+          "thumbnail_url": { "types": ["string"] },
+          "thumbnail_width": { "types": ["number"] },
+          "title": { "types": ["string"] },
+          "type": { "types": ["string"] },
+          "version": { "types": ["string"] },
+          "width": { "types": ["number"] }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,47 @@
+# Readback checking its own example consumer (examples/consumer), the same way
+# any project would use the contract lockfile in CI. See docs/CI-CONTRACTS.md.
+#
+#   1. readback-types.ts is up to date with the lockfile
+#   2. the lockfile lists exactly the fields morning.ts reads
+#   3. the four live APIs still return the locked shapes (only fields the code
+#      reads can fail the build)
+#
+# Step 3 calls real third-party APIs, so it also runs daily: an API can change
+# while this repository doesn't.
+name: API contracts
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["examples/consumer/**", "src/contract/**", "src/cli/**", "src/monitoring/**", ".github/workflows/contracts.yml"]
+  pull_request:
+    paths: ["examples/consumer/**", "src/contract/**", "src/cli/**", "src/monitoring/**", ".github/workflows/contracts.yml"]
+
+permissions:
+  contents: read
+
+env:
+  LOCKFILE: examples/consumer/readback.lock.json
+  TYPES: examples/consumer/readback-types.ts
+
+jobs:
+  contracts:
+    name: Verify API contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Generated types match the lockfile
+        run: node src/cli.ts types --check --lockfile "$LOCKFILE" --out "$TYPES"
+      - name: Lockfile lists exactly the fields the code reads
+        run: node src/cli.ts lock scan examples/consumer --check --lockfile "$LOCKFILE" --types "$TYPES"
+      - name: Live APIs still match the lockfile
+        run: node src/cli.ts lock verify --lockfile "$LOCKFILE" --timeout 20000 --format text

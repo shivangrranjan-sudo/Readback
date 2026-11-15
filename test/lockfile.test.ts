@@ -14,6 +14,7 @@ import {
   type Lockfile,
 } from "../src/contract/lockfile.ts";
 import { diffSchemas, inferSchema, mergeSchemas } from "../src/contract/schemaInference.ts";
+import { parseUse } from "../src/cli/lock.ts";
 import { generateTypes, typeNameOf } from "../src/contract/typegen.ts";
 import { startStack } from "./helpers.ts";
 
@@ -35,6 +36,23 @@ describe("lockfile format", () => {
     assert.equal(literalSecrets({ url: "https://x.test/?api_key=abc&q=1" }).length, 1);
     assert.equal(literalSecrets({ url: "https://x.test/?key=abc" }).length, 1);
     assert.deepEqual(literalSecrets({ url: "https://x.test/?key=${K}&q=abc", headers: { authorization: "Bearer ${T}", accept: "x" } }), []);
+  });
+
+  it("applies the no-secrets rule to bodies and login steps too", () => {
+    const login = (body: string) => ({ url: "https://x.test/", setup: { method: "POST", url: "https://x.test/login", body, extract: [{ from: "body" as const, path: "$.token", toHeader: "authorization" }] } });
+    assert.match(literalSecrets(login('{"username":"me","password":"hunter2"}'))[0]!, /login step body field "\$\.password"/);
+    assert.match(literalSecrets(login("username=me&client_secret=abc"))[0]!, /client_secret/);
+    assert.deepEqual(literalSecrets(login('{"username":"me","password":"${MY_PASSWORD}"}')), []);
+    assert.deepEqual(literalSecrets(login("${MY_LOGIN_BODY}")), []);
+    assert.deepEqual(literalSecrets({ url: "https://x.test/", body: '{"query":"{ viewer { login } }"}' }), [], "ordinary bodies are fine");
+    assert.equal(literalSecrets({ url: "https://x.test/", body: '{"auth":{"api_key":"abc"}}' }).length, 1, "nested keys count");
+  });
+
+  it("reads --use rules for login steps", () => {
+    assert.deepEqual(parseUse("Authorization: Bearer {body:$.access_token}"), { from: "body", path: "$.access_token", toHeader: "Authorization", prefix: "Bearer " });
+    assert.deepEqual(parseUse("x-session: {header:x-session-id}"), { from: "header", name: "x-session-id", toHeader: "x-session" });
+    assert.throws(() => parseUse("Authorization Bearer"), /expected/);
+    assert.throws(() => parseUse("Authorization: {body:not a path}"), /--use/);
   });
 
   it("turns credential query parameters into environment references", () => {
@@ -265,6 +283,40 @@ describe("CLI: lock against a live API", () => {
     assert.match(r.err, /Set DEMO_KEY/);
   });
 
+  it("locks an API behind a login, with the password read from the environment", async () => {
+    const h = harness({ DEMO_PASSWORD: "demo-password" });
+    const args = [
+      "lock", "add", "Secure user", `${base}/secure/users/42`, "--samples", "2",
+      "--login-url", `${base}/auth/login`,
+      "--login-body", '{"username":"demo","password":"${DEMO_PASSWORD}"}',
+      "--use", "Authorization: Bearer {body:$.access_token}",
+    ];
+    const plain = await h.run(...args.map((a) => a.replace("${DEMO_PASSWORD}", "demo-password")));
+    assert.equal(plain.code, EXIT_USAGE, "a literal password is refused");
+    assert.match(plain.err, /password/);
+
+    const ok = await h.run(...args);
+    assert.equal(ok.code, EXIT_OK, ok.err);
+    assert.match(ok.out, /DEMO_PASSWORD/);
+    const text = h.files.get("readback.lock.json")!;
+    assert.ok(text.includes("${DEMO_PASSWORD}") && !text.includes("demo-password"));
+    const entry = h.lock().apis["secure-user"]!;
+    assert.deepEqual(entry.setup!.extract, [{ from: "body", path: "$.access_token", toHeader: "Authorization", prefix: "Bearer " }]);
+    assert.ok(entry.schema.properties?.email, "the protected response was recorded");
+
+    const verified = await h.run("lock", "verify", "--allow-host", host);
+    assert.equal(verified.code, EXIT_OK, verified.out + verified.err);
+
+    const wrong = harness({ DEMO_PASSWORD: "wrong" });
+    wrong.files.set("readback.lock.json", text);
+    const denied = await wrong.run("lock", "verify", "--allow-host", host);
+    assert.notEqual(denied.code, EXIT_OK);
+    assert.match(denied.out + denied.err, /setup|login/i);
+    assert.ok(!(denied.out + denied.err).includes("wrong"), "the password never appears in output");
+
+    assert.equal((await h.run("lock", "add", "X", `${base}/users/42`, "--use", "Authorization: {body:$.t}")).code, EXIT_USAGE, "--use without --login-url");
+  });
+
   it("handles usage errors and remove", async () => {
     const h = harness();
     assert.equal((await h.run("lock")).code, EXIT_USAGE);
@@ -295,10 +347,20 @@ describe("CLI: lock pull from a running Readback", () => {
       const id = learned.body.monitor.id;
       for (let i = 0; i < 2; i++) assert.equal((await s.call("POST", `/api/monitors/${id}/check`)).status, 201);
       await s.call("POST", "/api/monitors", { name: "Still learning", url: `${s.demoUrl}/users/42`, baselineSamples: 5 });
+      const secure = await s.call("POST", "/api/monitors", {
+        name: "Secure user", url: `${s.demoUrl}/secure/users/42`, baselineSamples: 1, maxRetries: 0,
+        setupStep: {
+          url: `${s.demoUrl}/auth/login`, method: "POST", body: { username: "demo", password: "demo-password" },
+          extract: [{ from: "body", path: "$.access_token", toHeader: "authorization", prefix: "Bearer " }],
+        },
+      });
+      assert.equal(secure.status, 201, JSON.stringify(secure.body));
+      assert.equal((await s.call("POST", `/api/monitors/${secure.body.monitor.id}/check`)).status, 201);
 
       const contracts = await s.call("GET", "/api/contracts");
       assert.equal(contracts.status, 200);
       assert.ok(!JSON.stringify(contracts.body).includes("server-side-secret"));
+      assert.ok(!JSON.stringify(contracts.body).includes("demo-password"), "login bodies stay on the server");
 
       const h = harness({ READBACK_API_TOKEN: "test-token-0123456789abcdef" });
       const r = await h.run("lock", "pull", "--server", s.apiUrl);
@@ -311,8 +373,12 @@ describe("CLI: lock pull from a running Readback", () => {
       assert.match(entry.url, /appid=\$\{DEMO_USER_APPID\}/);
       assert.deepEqual(entry.consumedPaths, ["$.id"]);
       assert.equal(entry.samples, 2);
+      const login = h.lock().apis["secure-user"]!.setup!;
+      assert.equal(login.body, "${SECURE_USER_LOGIN_BODY}");
+      assert.equal(login.extract[0]!.toHeader, "authorization");
+      assert.match(r.out, /SECURE_USER_LOGIN_BODY/);
       const text = h.files.get("readback.lock.json")!;
-      assert.ok(!text.includes("server-side-secret") && !text.includes("abc123"));
+      assert.ok(!text.includes("server-side-secret") && !text.includes("abc123") && !text.includes("demo-password"));
 
       const bad = harness({ READBACK_API_TOKEN: "wrong" });
       const denied = await bad.run("lock", "pull", "--server", s.apiUrl);

@@ -184,7 +184,7 @@ export function monitorRoutes(ctx: AppContext): Router {
 
   // Learned response shapes for the contract lockfile (`readback lock pull`). No secrets.
   r.get("/contracts", async (_req, res) => {
-    res.json({ contracts: await listContracts(ctx.db) });
+    res.json({ contracts: await listContracts(ctx) });
   });
 
   return r;

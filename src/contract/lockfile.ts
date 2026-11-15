@@ -40,9 +40,29 @@ export interface LockEntry {
   ignorePaths?: string[];
   /** The fields this project actually reads; changes elsewhere don't fail CI. */
   consumedPaths?: string[];
+  /** A request made first (typically a login) whose response supplies headers, e.g. a token. */
+  setup?: LockSetup;
   /** How many responses the schema was learned from. */
   samples: number;
   schema: SchemaNode;
+}
+
+/** Where a value from the setup response goes: `toHeader: prefix + value`. */
+export type LockExtraction =
+  | { from: "body"; path: string; toHeader: string; prefix?: string }
+  | { from: "header"; name: string; toHeader: string; prefix?: string };
+
+/**
+ * A login-style request run before each call. Same rules as the entry itself:
+ * `${ENV}` references allowed everywhere, and required for credentials,
+ * including passwords in its body.
+ */
+export interface LockSetup {
+  method: string;
+  url: string;
+  headers?: Record<string, string>;
+  body?: string;
+  extract: LockExtraction[];
 }
 
 export interface Lockfile {
@@ -105,21 +125,62 @@ function decodeURIComponentSafe(s: string): string {
   }
 }
 
-/** Every place where this entry would commit a credential in plain text. */
-export function literalSecrets(entry: Pick<LockEntry, "url" | "headers">): string[] {
+/**
+ * Credential-looking fields in a request body: JSON keys (at any depth) or
+ * form fields named like `password`, `client_secret` or `api_key` whose
+ * value is written out instead of being a `${ENV}` reference.
+ */
+function bodySecrets(body: string | undefined): string[] {
+  if (!body || hasEnvRef(body) && !/[{[]/.test(body.replace(ENV_REF, ""))) return [];
+  const found: string[] = [];
+  const walk = (v: unknown, where: string) => {
+    if (Array.isArray(v)) v.forEach((x, i) => walk(x, `${where}[${i}]`));
+    else if (v && typeof v === "object") {
+      for (const [k, x] of Object.entries(v)) {
+        if (typeof x === "string" && x && isSensitiveParamName(k) && !hasEnvRef(x)) found.push(`${where}.${k}`);
+        else walk(x, `${where}.${k}`);
+      }
+    }
+  };
+  try {
+    walk(JSON.parse(body), "$");
+    return found;
+  } catch {
+    // Not JSON: maybe a form body (name=value&name=value).
+  }
+  if (/^[^=&\s]+=[^&]*(&[^=&\s]+=[^&]*)*$/.test(body)) {
+    for (const pair of body.split("&")) {
+      const i = pair.indexOf("=");
+      const name = decodeURIComponentSafe(pair.slice(0, i));
+      const value = pair.slice(i + 1);
+      if (value && isSensitiveParamName(name) && !hasEnvRef(value)) found.push(name);
+    }
+  }
+  return found;
+}
+
+function requestSecrets(req: { url: string; headers?: Record<string, string>; body?: string }, label: string): string[] {
   const problems: string[] = [];
-  for (const [name, value] of Object.entries(entry.headers ?? {})) {
+  for (const [name, value] of Object.entries(req.headers ?? {})) {
     if (isSensitiveHeaderName(name) && !hasEnvRef(value)) {
       const example = name.toLowerCase() === "authorization" ? "Bearer ${MY_API_TOKEN}" : "${MY_API_KEY}";
-      problems.push(`header "${name}" holds a credential; write it as an environment reference, e.g. "${name}: ${example}"`);
+      problems.push(`${label}header "${name}" holds a credential; write it as an environment reference, e.g. "${name}: ${example}"`);
     }
   }
-  for (const p of rawQueryParams(entry.url)) {
+  for (const p of rawQueryParams(req.url)) {
     if (p.value && isSensitiveParamName(p.name) && !hasEnvRef(p.value)) {
-      problems.push(`query parameter "${p.name}" holds a credential; write it as ${p.name}=\${MY_API_KEY}`);
+      problems.push(`${label}query parameter "${p.name}" holds a credential; write it as ${p.name}=\${MY_API_KEY}`);
     }
+  }
+  for (const field of bodySecrets(req.body)) {
+    problems.push(`${label}body field "${field}" holds a credential; write it as an environment reference, e.g. "\${MY_PASSWORD}"`);
   }
   return problems;
+}
+
+/** Every place where this entry would commit a credential in plain text. */
+export function literalSecrets(entry: Pick<LockEntry, "url" | "headers" | "body" | "setup">): string[] {
+  return [...requestSecrets(entry, ""), ...(entry.setup ? requestSecrets(entry.setup, "login step ") : [])];
 }
 
 /**
@@ -150,9 +211,12 @@ export function placeholderSecretParams(url: string, prefix: string): { url: str
 }
 
 /** Names of the environment variables an entry references. */
-export function envVarsOf(entry: Pick<LockEntry, "url" | "headers" | "body">): string[] {
+export function envVarsOf(entry: Pick<LockEntry, "url" | "headers" | "body" | "setup">): string[] {
   const names = new Set<string>();
-  for (const s of [entry.url, entry.body ?? "", ...Object.values(entry.headers ?? {})]) {
+  const s0 = entry.setup;
+  const texts = [entry.url, entry.body ?? "", ...Object.values(entry.headers ?? {})];
+  if (s0) texts.push(s0.url, s0.body ?? "", ...Object.values(s0.headers ?? {}));
+  for (const s of texts) {
     for (const m of s.matchAll(ENV_REF)) names.add(m[1]!);
   }
   return [...names].sort();
@@ -195,18 +259,53 @@ const pathList = z
     }
   });
 
+const headerMap = z.record(
+  z.string().regex(/^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,100}$/, "invalid header name"),
+  z.string().max(4096).regex(/^[^\r\n\0]*$/, "header value contains illegal characters"),
+);
+const headerName = z.string().regex(/^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,100}$/, "invalid header name");
+const methodSchema = z.enum(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]);
+const urlSchema = z.string().min(1).max(4096).regex(/^https?:\/\//i, "url must start with http:// or https://");
+
+const setupSchema = z
+  .object({
+    method: methodSchema,
+    url: urlSchema,
+    headers: headerMap.optional(),
+    body: z.string().max(1_000_000).optional(),
+    extract: z
+      .array(
+        z.discriminatedUnion("from", [
+          z.object({ from: z.literal("body"), path: z.string().min(1).max(500), toHeader: headerName, prefix: z.string().max(50).optional() }).strict(),
+          z.object({ from: z.literal("header"), name: headerName, toHeader: headerName, prefix: z.string().max(50).optional() }).strict(),
+        ]),
+      )
+      .min(1)
+      .max(10)
+      .superRefine((list, ctx) => {
+        for (const e of list) {
+          if (e.from !== "body") continue;
+          try {
+            parsePath(e.path);
+          } catch (err) {
+            ctx.addIssue({ code: "custom", message: `invalid path "${e.path}": ${(err as Error).message}` });
+          }
+        }
+      }),
+  })
+  .strict();
+
 const entrySchema = z
   .object({
     name: z.string().min(1).max(200),
-    method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]),
-    url: z.string().min(1).max(4096).regex(/^https?:\/\//i, "url must start with http:// or https://"),
-    headers: z
-      .record(z.string().regex(/^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,100}$/, "invalid header name"), z.string().max(4096).regex(/^[^\r\n\0]*$/, "header value contains illegal characters"))
-      .optional(),
+    method: methodSchema,
+    url: urlSchema,
+    headers: headerMap.optional(),
     body: z.string().max(1_000_000).optional(),
     expectStatus: z.array(z.number().int().min(100).max(599)).min(1).max(20).optional(),
     ignorePaths: pathList.optional(),
     consumedPaths: pathList.optional(),
+    setup: setupSchema.optional(),
     samples: z.number().int().min(1),
     schema: schemaNodeSchema,
   })
@@ -274,8 +373,25 @@ function canonicalEntry(e: LockEntry): LockEntry {
     ...(e.expectStatus?.length ? { expectStatus: [...e.expectStatus].sort((a, b) => a - b) } : {}),
     ...(e.ignorePaths?.length ? { ignorePaths: [...e.ignorePaths].sort() } : {}),
     ...(e.consumedPaths?.length ? { consumedPaths: [...e.consumedPaths].sort() } : {}),
+    ...(e.setup ? { setup: canonicalSetup(e.setup) } : {}),
     samples: e.samples,
     schema: canonicalSchema(e.schema),
+  };
+}
+
+function canonicalSetup(s: LockSetup): LockSetup {
+  const headers = Object.entries(s.headers ?? {}).sort(([a], [b]) => a.localeCompare(b));
+  return {
+    method: s.method,
+    url: s.url,
+    ...(headers.length > 0 ? { headers: Object.fromEntries(headers) } : {}),
+    ...(s.body !== undefined ? { body: s.body } : {}),
+    // Order matters only for readability; keep the author's order.
+    extract: s.extract.map((e) =>
+      e.from === "body"
+        ? { from: "body" as const, path: e.path, toHeader: e.toHeader, ...(e.prefix ? { prefix: e.prefix } : {}) }
+        : { from: "header" as const, name: e.name, toHeader: e.toHeader, ...(e.prefix ? { prefix: e.prefix } : {}) },
+    ),
   };
 }
 

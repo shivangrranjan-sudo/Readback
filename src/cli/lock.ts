@@ -6,6 +6,7 @@
  *   lock verify             call every locked API; fail on a breaking change (CI)
  *   lock update [key...]    re-observe and record the API's current shape
  *   lock remove <key...>    stop tracking an API
+ *   lock scan <files...>    find the fields the code reads (usage.ts)
  *   types                   generate TypeScript types from the lockfile
  *
  * verify judges with the same engine as the monitor: diffSchemas against the
@@ -17,6 +18,8 @@
  * allowed with --allow-host. A pull request that edits the lockfile cannot
  * point CI's secrets at an internal address such as a cloud metadata service.
  */
+import { readdirSync, statSync } from "node:fs";
+import path from "node:path";
 import { parseArgs } from "node:util";
 import {
   canonicalSchema,
@@ -33,13 +36,16 @@ import {
   serializeLockfile,
   slugify,
   type LockEntry,
+  type LockExtraction,
   type Lockfile,
 } from "../contract/lockfile.ts";
 import { parsePath } from "../contract/path.ts";
 import { diffSchemas, mergeSchemas, type SchemaChange, type SchemaNode } from "../contract/schemaInference.ts";
-import { DEFAULT_TYPES_FILE, generateTypes } from "../contract/typegen.ts";
+import { DEFAULT_TYPES_FILE, generateTypes, typeNameOf } from "../contract/typegen.ts";
+import { scanUsage, UsageScanError } from "../contract/usage.ts";
 import type { MonitorContract } from "../drift/contracts.ts";
 import { runCheck, type CheckOutcome } from "../monitoring/checkRunner.ts";
+import type { SetupStepRuntime } from "../monitoring/setupStep.ts";
 import { createSsrfPolicy, validateMonitorUrl } from "../security/ssrf.ts";
 import {
   EXIT_CONTRACT_BROKEN,
@@ -63,6 +69,12 @@ export const LOCK_USAGE = `Contract lockfile (default file: ${DEFAULT_LOCKFILE})
       --ignore <path>            a subtree whose changes don't matter; repeatable
       --samples <n>              responses to learn from (default: 3)
       --key <key>                lockfile key (default: derived from the name)
+      --login-url <url>          for APIs behind a login: call this first (POST by default)
+      --login-method <METHOD>    method for the login request
+      --login-header "Name: v"   repeatable
+      --login-body <string>      e.g. '{"user":"me","password":"\${MY_PASSWORD}"}'
+      --use "Header: prefix{body:$.path}"  put a value from the login response into a header,
+                                 e.g. --use "Authorization: Bearer {body:$.token}"; repeatable
   readback lock pull --server <url> [key...]   import shapes learned by a running Readback
       --token-env <NAME>         variable holding the server's API token (default: READBACK_API_TOKEN)
   readback lock verify [key...]                call each API; fail on breaking changes
@@ -72,6 +84,10 @@ export const LOCK_USAGE = `Contract lockfile (default file: ${DEFAULT_LOCKFILE})
       --samples <n>              responses to learn from (default: 3)
       --fresh                    forget the old shape instead of extending it
   readback lock remove <key...>                stop tracking APIs
+  readback lock scan <file|folder...>          find the fields your code reads (via the generated types)
+      --types <file>             the generated types file (default: ${DEFAULT_TYPES_FILE})
+      --write                    store them as each API's consumed fields
+      --check                    fail when the lockfile's consumed fields don't match the code (CI)
   Common: --lockfile <file>, --timeout <ms>, --allow-host <host:port> (repeatable; needed
   for private or loopback addresses in verify/update).
   In PowerShell, quote \${VAR} references with single quotes so the shell leaves them alone.`;
@@ -150,22 +166,58 @@ interface CallOptions {
   trustEntryHost?: boolean;
 }
 
+const hostPort = (u: URL) => `${u.hostname.replace(/^\[|\]$/g, "")}:${u.port || (u.protocol === "https:" ? "443" : "80")}`;
+
 /** Substitute ${ENV} references and decide which destinations may be called. */
 function prepare(entry: LockEntry, io: CliIo, opts: CallOptions) {
   const env = io.env ?? {};
+  const resolveHeaders = (h: Record<string, string> | undefined) => Object.fromEntries(Object.entries(h ?? {}).map(([k, v]) => [k, resolveEnv(v, env)]));
   let url: URL;
   let headers: Record<string, string>;
   let body: string | null;
+  let setup: SetupStepRuntime | null = null;
+  const trusted: URL[] = [];
   try {
     url = validateMonitorUrl(resolveEnv(entry.url, env));
-    headers = Object.fromEntries(Object.entries(entry.headers ?? {}).map(([k, v]) => [k, resolveEnv(v, env)]));
+    headers = resolveHeaders(entry.headers);
     body = entry.body === undefined ? null : resolveEnv(entry.body, env);
+    trusted.push(url);
+    if (entry.setup) {
+      const s = entry.setup;
+      const setupUrl = validateMonitorUrl(resolveEnv(s.url, env));
+      const setupBody = s.body === undefined ? null : resolveEnv(s.body, env);
+      trusted.push(setupUrl);
+      setup = {
+        url: setupUrl.toString(),
+        method: s.method,
+        headers: withBodyContentType(resolveHeaders(s.headers), setupBody),
+        body: setupBody,
+        authHeaders: {},
+        extract: s.extract.map((e) => ({ ...e, prefix: e.prefix ?? "" })) as SetupStepRuntime["extract"],
+      };
+    }
   } catch (err) {
     throw new UsageError(`${entry.name}: ${(err as Error).message}`);
   }
   const allowed = [...opts.allowHosts];
-  if (opts.trustEntryHost) allowed.push(`${url.hostname.replace(/^\[|\]$/g, "")}:${url.port || (url.protocol === "https:" ? "443" : "80")}`);
-  return { url: url.toString(), headers: withBodyContentType(headers, body), body, policy: createSsrfPolicy(allowed) };
+  if (opts.trustEntryHost) allowed.push(...trusted.map(hostPort));
+  return { url: url.toString(), headers: withBodyContentType(headers, body), body, setup, policy: createSsrfPolicy(allowed) };
+}
+
+/** `--use "Authorization: Bearer {body:$.token}"` -> an extraction rule. */
+export function parseUse(raw: string): LockExtraction {
+  const m = /^\s*([A-Za-z0-9!#$%&'*+.^_`|~-]+)\s*:\s?(.*)\{(body|header):([^{}]+)\}\s*$/.exec(raw);
+  if (!m) throw new UsageError(`--use "${raw}": expected "Header: prefix{body:$.path}" or "Header: prefix{header:Name}", e.g. "Authorization: Bearer {body:$.token}"`);
+  const [, toHeader, prefix, from, what] = m as unknown as [string, string, string, "body" | "header", string];
+  const base = { toHeader, ...(prefix ? { prefix } : {}) };
+  if (from === "header") return { from, name: what.trim(), ...base };
+  const path = what.trim();
+  try {
+    parsePath(path);
+  } catch (err) {
+    throw new UsageError(`--use "${raw}": ${(err as Error).message}`);
+  }
+  return { from, path, ...base };
 }
 
 async function callEntry(entry: LockEntry, io: CliIo, opts: CallOptions, baseline: SchemaNode | null): Promise<CheckOutcome> {
@@ -185,7 +237,7 @@ async function callEntry(entry: LockEntry, io: CliIo, opts: CallOptions, baselin
       schemaIgnorePaths: entry.ignorePaths ?? [],
       consumedPaths: entry.consumedPaths ?? [],
     },
-    { policy: p.policy, maxResponseBytes: MAX_RESPONSE_BYTES, activeBaseline: baseline, request: io.request },
+    { policy: p.policy, maxResponseBytes: MAX_RESPONSE_BYTES, activeBaseline: baseline, request: io.request, setupStep: p.setup },
   );
 }
 
@@ -230,9 +282,21 @@ async function addCommand(args: string[], io: CliIo): Promise<number> {
       ignore: { type: "string", multiple: true, default: [] },
       samples: { type: "string", default: "3" },
       key: { type: "string" },
+      "login-url": { type: "string" },
+      "login-method": { type: "string", default: "POST" },
+      "login-header": { type: "string", multiple: true, default: [] },
+      "login-body": { type: "string" },
+      use: { type: "string", multiple: true, default: [] },
     },
   });
   if (positionals.length !== 2) throw new UsageError('lock add needs a name and a URL: readback lock add "GitHub API" https://api.github.com/');
+  const uses = (values.use as string[]).map(parseUse);
+  const loginUrl = values["login-url"];
+  if (loginUrl && uses.length === 0) throw new UsageError('--login-url needs at least one --use, e.g. --use "Authorization: Bearer {body:$.token}"');
+  if (!loginUrl && uses.length > 0) throw new UsageError("--use needs --login-url (the request whose response it reads)");
+  if (loginUrl && !/^https?:\/\//i.test(loginUrl)) throw new UsageError("--login-url must start with http:// or https://");
+  const loginMethod = values["login-method"]!.toUpperCase();
+  if (!["GET", "POST", "PUT", "PATCH"].includes(loginMethod)) throw new UsageError(`Unsupported --login-method ${loginMethod}`);
   const [name, url] = positionals as [string, string];
   const file = values.lockfile!;
   const lock = readLockfile(io, file, { allowMissing: true });
@@ -251,6 +315,17 @@ async function addCommand(args: string[], io: CliIo): Promise<number> {
     ...(values["expect-status"] ? { expectStatus: parseStatusList(values["expect-status"])! } : {}),
     consumedPaths: validPaths("--consume", values.consume as string[]),
     ignorePaths: validPaths("--ignore", values.ignore as string[]),
+    ...(loginUrl
+      ? {
+          setup: {
+            method: loginMethod,
+            url: loginUrl,
+            headers: parseHeaders(values["login-header"] as string[]),
+            ...(values["login-body"] !== undefined ? { body: values["login-body"] } : {}),
+            extract: uses,
+          },
+        }
+      : {}),
     samples: parseSamples(values.samples),
     schema: { types: [] },
   };
@@ -326,8 +401,8 @@ async function pullCommand(args: string[], io: CliIo): Promise<number> {
       skipped++;
       io.out(`  skipped  ${c.name}: ${why}`);
     };
-    if (c.hasSetupStep) {
-      skip("it logs in with a setup step first, which the lockfile can't reproduce yet");
+    if (c.hasSetupStep && !c.setupStep) {
+      skip("it logs in first, and this server is too old to describe the login step");
       continue;
     }
     if (!c.baseline || !c.baseline.schema) {
@@ -348,6 +423,21 @@ async function pullCommand(args: string[], io: CliIo): Promise<number> {
       headers[c.auth.headerName.toLowerCase()] = `\${${prefix}_${c.auth.headerName.replace(/[^A-Za-z0-9]+/g, "_").toUpperCase()}}`;
     }
     const { url } = placeholderSecretParams(c.url, prefix);
+    // The login request's secrets (its body and credentials) stay on the server;
+    // the lockfile gets references the user fills in from their own secret store.
+    let setup: LockEntry["setup"];
+    if (c.setupStep) {
+      const s = c.setupStep;
+      const setupHeaders = { ...s.headers };
+      for (const h of s.authHeaderNames) setupHeaders[h] = `\${${prefix}_LOGIN_${h.replace(/[^A-Za-z0-9]+/g, "_").toUpperCase()}}`;
+      setup = {
+        method: s.method,
+        url: placeholderSecretParams(s.url, `${prefix}_LOGIN`).url,
+        headers: setupHeaders,
+        ...(s.hasBody ? { body: `\${${prefix}_LOGIN_BODY}` } : {}),
+        extract: s.extract.map((e) => ({ ...e, ...(e.prefix ? { prefix: e.prefix } : { prefix: undefined }) })),
+      };
+    }
     const entry: LockEntry = {
       name: c.name,
       method: c.method,
@@ -357,6 +447,7 @@ async function pullCommand(args: string[], io: CliIo): Promise<number> {
       ...(c.expectedStatusCodes?.length ? { expectStatus: c.expectedStatusCodes } : {}),
       ignorePaths: c.schemaIgnorePaths,
       consumedPaths: c.consumedPaths,
+      ...(setup ? { setup } : {}),
       samples: c.baseline.sampleCount,
       schema: c.baseline.schema,
     };
@@ -526,6 +617,92 @@ function removeCommand(args: string[], io: CliIo): number {
   return EXIT_OK;
 }
 
+/** Source files under the given files/folders (TypeScript only; no node_modules, no .d.ts). */
+function sourceFiles(inputs: string[], exclude: string): string[] {
+  const out: string[] = [];
+  const isSource = (f: string) => /\.(ts|tsx|mts|cts)$/.test(f) && !/\.d\.(ts|mts|cts)$/.test(f);
+  const walk = (p: string) => {
+    let st;
+    try {
+      st = statSync(p);
+    } catch {
+      throw new UsageError(`${p}: no such file or folder`);
+    }
+    if (st.isDirectory()) {
+      for (const name of readdirSync(p).sort()) {
+        if (name === "node_modules" || name.startsWith(".")) continue;
+        const child = path.join(p, name);
+        if (statSync(child).isDirectory()) walk(child);
+        else if (isSource(name)) out.push(child);
+      }
+    } else out.push(p);
+  };
+  inputs.forEach(walk);
+  const ex = path.resolve(exclude);
+  return [...new Set(out.map((f) => path.resolve(f)))].filter((f) => f !== ex);
+}
+
+const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+
+async function scanCommand(args: string[], io: CliIo): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: { lockfile: lockfileOption(), types: { type: "string", default: DEFAULT_TYPES_FILE }, write: { type: "boolean", default: false }, check: { type: "boolean", default: false } },
+  });
+  if (positionals.length === 0) throw new UsageError("lock scan needs the files or folders of your code, e.g. readback lock scan src");
+  if (values.write && values.check) throw new UsageError("use either --write or --check, not both");
+  const file = values.lockfile!;
+  const lock = readLockfile(io, file);
+  const typesFile = path.resolve(values.types!);
+  const files = sourceFiles(positionals, typesFile);
+  if (files.length === 0) throw new UsageError("no TypeScript files found there");
+  const typeToKey = new Map(Object.keys(lock.apis).map((k) => [typeNameOf(k), k]));
+
+  let result;
+  try {
+    result = await scanUsage(files, typesFile, typeToKey);
+  } catch (err) {
+    if (err instanceof UsageScanError) throw new UsageError(err.message);
+    throw err;
+  }
+
+  let differs = 0;
+  for (const key of Object.keys(lock.apis).sort()) {
+    const found = result.byKey.get(key) ?? [];
+    const current = [...(lock.apis[key]!.consumedPaths ?? [])].sort();
+    io.out(key);
+    if (found.length === 0) {
+      io.out("  no reads found in the code (consumed fields left as they are)");
+      continue;
+    }
+    for (const p2 of found) io.out(`  reads    ${p2}`);
+    if (sameList(found, current)) {
+      io.out("  matches the lockfile");
+      continue;
+    }
+    differs++;
+    for (const p2 of found.filter((x) => !current.includes(x))) io.out(`  + ${p2}  (read by the code, not in the lockfile)`);
+    for (const p2 of current.filter((x) => !found.includes(x))) io.out(`  - ${p2}  (in the lockfile, no longer read)`);
+    if (values.write) lock.apis[key]!.consumedPaths = found;
+  }
+  io.out("");
+  io.out(`Scanned ${result.files.length} file${result.files.length === 1 ? "" : "s"}.`);
+  if (values.write) {
+    if (differs > 0) {
+      writeFile(io, file, serializeLockfile(lock));
+      io.out(`Updated the consumed fields of ${differs} API${differs === 1 ? "" : "s"} in ${file}.`);
+    } else io.out(`${file} already matches the code; not changed.`);
+    return EXIT_OK;
+  }
+  if (differs === 0) {
+    io.out("OK: the lockfile's consumed fields match the code.");
+    return EXIT_OK;
+  }
+  io.out(`${differs} API${differs === 1 ? "'s" : "s'"} consumed fields differ from what the code reads. Run "readback lock scan --write ${positionals.join(" ")}" and commit the result.`);
+  return values.check ? EXIT_CONTRACT_BROKEN : EXIT_OK;
+}
+
 export async function lockCommand(args: string[], io: CliIo): Promise<number> {
   const [sub, ...rest] = args;
   switch (sub) {
@@ -539,8 +716,10 @@ export async function lockCommand(args: string[], io: CliIo): Promise<number> {
       return updateCommand(rest, io);
     case "remove":
       return removeCommand(rest, io);
+    case "scan":
+      return scanCommand(rest, io);
     default:
-      throw new UsageError(sub ? `Unknown lock command "${sub}"` : "lock needs a command: add, pull, verify, update or remove");
+      throw new UsageError(sub ? `Unknown lock command "${sub}"` : "lock needs a command: add, pull, verify, update, remove or scan");
   }
 }
 
