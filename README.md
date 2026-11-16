@@ -18,74 +18,131 @@ check #2: FAILED  HTTP 200 in 3ms
 
 ## What it does
 
-- **Validates live responses against OpenAPI 3.0/3.1.** Checks status codes, content types, required headers and JSON bodies (via ajv) and reports precise errors such as `$.user.email: required property missing`.
-- **Detects schema drift without a spec.** It learns a structural baseline from healthy responses, including optional and nullable fields. It then flags removed, renamed and re-typed properties as breaking, and additions as non-breaking. A baseline only changes when someone explicitly accepts a change, and every version is kept.
-- **Evaluates user-defined assertions** on the body (nested and wildcard paths), status, headers and latency. Each result reports expected vs actual.
-- **Classifies failures** as timeout, network error, HTTP error, wrong content type, invalid JSON, contract violation, assertion failure, schema drift or latency anomaly. An HTTP 200 is never automatically "healthy".
-- **Spots latency regressions per endpoint** using robust statistics (median/MAD) rather than one global threshold. Slow is reported as *degraded*, which is different from *down*.
-- **Answers "is it me or them?"** Every check records where its time went (address lookup, connecting, secure handshake, waiting for the server, download). When a check can't reach an API, Readback asks two unrelated reference sites at the same moment. Every bad check gets a verdict: *your side* (your own connection is down or slow), *their side* (their server, DNS or response), or *unclear*, with the evidence. The verdict goes into alerts too.
-- **Reads deprecation warnings nobody reads.** Many APIs announce shutdowns in `Deprecation` and `Sunset` response headers. Readback shows "Sunset in 43 days" on the monitor, notes it in the activity feed, and `lock verify --fail-on-sunset 30` can fail CI before the date.
-- **Notices values changing meaning.** A field that keeps its shape but starts arriving `null` or empty (a list of results that is suddenly always `[]`) is reported as a value change. Only counts are stored, never the values.
-- **Knows when it wasn't watching.** Uptime can only count checks that ran, so a laptop that slept all night shows "100%" over a day it watched for half of. Readback records every period no worker was running, shows it as a hatched band on the timeline, puts "watched 56%" next to uptime, warns when nothing is being checked right now, and flags incidents that overlap a blind spot.
-- **Manages the incident lifecycle.** Thresholded open, one incident per ongoing problem, category changes, recovery and history, with deduplication guaranteed by the database.
-- **Sends alerts** for incident open/resolve to Slack, Discord or any webhook. Generic webhooks are signed with HMAC; all are delivered through a transactional outbox, retried with backoff, and every attempt is logged.
-- **Schedules checks in the background** with per-monitor intervals, jitter, bounded retries and no overlapping runs. It scales to multiple workers using PostgreSQL `SKIP LOCKED`.
-- **Consumer-driven contracts.** A monitor can declare which fields its client reads. Those must be present, and changes elsewhere are informational rather than failures.
-- **Compares OpenAPI versions before you deploy.** Each change is classified as breaking, warning or info from the client's perspective, it shows which monitors would break, and it can migrate the safe ones.
-- **Checks APIs behind a login.** A setup step can log in, extract a token and call the endpoint with it; credentials are encrypted and tokens are never stored.
-- **Fails the build before a breaking change ships.** A command-line tool compares two OpenAPI files, or checks a running API against its spec, and exits non-zero when the contract is broken. See [Contract checks in CI](#contract-checks-in-ci).
-- **Lets you try a monitor before saving it.** "Test" runs the configuration once and shows the result without storing anything.
+Readback watches the APIs your software depends on and tells you, in plain words, when one of them changes or breaks.
+
+### It catches changes that an uptime check misses
+
+- **Checks live responses against your OpenAPI spec** (3.0 and 3.1): status codes, content types, required headers and the JSON body. Errors are specific, like `$.user.email: required property missing`.
+- **Spots schema drift without a spec.** Readback learns what a healthy response looks like, including which fields are optional or nullable. Removed, renamed and re-typed fields are flagged as breaking; new fields are non-breaking. The "normal" shape only changes when you accept a change, and every version is kept.
+- **Follows only what your code reads.** A monitor can list the fields your client uses. Those must be present, and changes anywhere else are shown as information rather than failures.
+- **Notices values changing meaning.** A field that keeps its type but starts arriving `null` or empty (say, a results list that is suddenly always `[]`) is reported as a value change. Only counts are stored, never the values.
+- **Reads deprecation warnings nobody reads.** Many APIs announce shutdowns in `Deprecation` and `Sunset` headers. Readback shows "Sunset in 43 days" on the monitor and in the activity feed, and `lock verify --fail-on-sunset 30` can fail your build before the date.
+- **Compares OpenAPI versions before you deploy.** Each change is labelled breaking, warning or info from your client's point of view. It shows which monitors would break and can migrate the safe ones.
+- **Fails the build before a breaking change ships.** A command-line tool compares two specs, or checks a running API against its spec, and exits non-zero when the contract is broken. See [Contract checks in CI](#contract-checks-in-ci).
+- **Lets you write your own assertions** on the body (nested and wildcard paths), status, headers and latency. Each result shows what was expected and what arrived.
+
+### It tells you what went wrong, and whose side it's on
+
+- **Sorts every failure into a clear kind:** timeout, network error, HTTP error, wrong content type, invalid JSON, contract violation, failed assertion, schema drift or latency anomaly. An HTTP 200 is never assumed to be healthy.
+- **Answers "is it me or them?"** Every check records where its time went (address lookup, connecting, secure handshake, waiting for the server, download). When a check goes wrong, Readback also asks two unrelated reference sites at the same moment. The verdict is *your side* (your own connection), *their side* (their server, DNS or response) or *unclear*, with the evidence and how strong it is. It appears in alerts too.
+- **Spots slowdowns per endpoint.** Each endpoint is compared with its own normal speed (median and MAD) instead of one global threshold. Slow is reported as *degraded*, which is different from *down*.
+- **Knows when it wasn't watching.** Uptime can only count checks that ran, so a laptop that slept all night would show "100%". Readback records every period when nothing was checking, draws it as a hatched band on the timeline, shows "watched 56%" next to uptime, and flags incidents that overlap a blind spot.
+
+### It keeps you informed
+
+- **Manages incidents for you:** one incident per ongoing problem, opened after a threshold, with category changes, recovery and full history.
+- **Sends alerts** to Slack, Discord or any webhook when an incident opens or resolves. Webhooks are signed (HMAC), and every delivery is retried with backoff and logged.
+- **Updates the dashboard live** (Server-Sent Events, with polling as a fallback).
+- **A dashboard built for scanning.** A fleet timeline puts every check of every monitor on one time axis, so failures with a shared cause line up. Also: live counts in a sidebar, a command palette (Ctrl/⌘ K), keyboard shortcuts, and light and dark themes. It meets WCAG AA contrast, works fully by keyboard and respects reduced-motion settings.
+- **Optional public status page** with per-service state and 30-day uptime. It shows names and uptime only, never URLs or errors.
+- **Maintenance windows.** Planned work is recorded but doesn't open incidents, send alerts or count against uptime.
+
+### It's easy to set up and run
+
+- **Try a monitor before saving it.** "Test" runs the configuration once and shows the result without storing anything.
+- **Checks APIs behind a login.** A setup step can log in, pull out a token and call the endpoint with it. Credentials are encrypted and tokens are never stored.
 - **Monitors as code.** Export every monitor to YAML (secrets are never included), keep it in git, and import it elsewhere with a dry-run preview.
-- **Updates the dashboard live** over Server-Sent Events, with polling as the fallback.
-- **A dashboard built for scanning.** A fleet timeline puts every check of every monitor on one time axis, so failures with a shared cause line up. There is also a sidebar with live counts, a command palette (Ctrl/⌘ K), keyboard shortcuts, and light and dark themes. It is accessible: WCAG AA contrast, full keyboard use, and respect for reduced-motion settings.
-- **Optional public status page** with per-service state and 30-day uptime. It exposes names and uptime only, never URLs or errors.
-- **Supports maintenance windows.** Planned work is recorded but doesn't open incidents, send alerts or count against uptime.
-- **Keeps long-term history cheaply.** Raw checks are retained for a configurable period, and hourly rollups (uptime, p50/p95 latency) are kept forever.
+- **Runs checks in the background** with per-monitor intervals, jitter, bounded retries and no overlapping runs. It scales to several workers using PostgreSQL `SKIP LOCKED`.
+- **Keeps long-term history cheaply.** Raw checks are kept for a configurable period; hourly rollups (uptime, p50 and p95 latency) are kept forever.
 - **Is observable itself** through a Prometheus `/metrics` endpoint (scheduler lag, outbox backlog, check results and durations).
-- **Optional AI incident analysis.** Summaries are structured and grounded in evidence: every fact cites check ids, unsupported claims are removed automatically, and "insufficient evidence" is an allowed answer. It is off by default, never sees response data, and comes with an evaluation harness.
-- **Takes security seriously:**
-  - connect-time SSRF protection (resistant to DNS rebinding),
-  - AES-256-GCM credential encryption with key rotation,
-  - log redaction,
-  - no response bodies stored,
-  - sign-in lockout after repeated wrong tokens, and a strict Content-Security-Policy,
-  - secret scanning in pre-commit hooks and CI.
 
-## Quick start (no database install needed)
+### It's built to be safe
 
-Requires Node.js ≥ 22.18 (developed on 26).
+- Connect-time SSRF protection (resistant to DNS rebinding).
+- AES-256-GCM credential encryption with key rotation.
+- Log redaction, and no response bodies stored.
+- Sign-in lockout after repeated wrong tokens, and a strict Content-Security-Policy.
+- Secret scanning in pre-commit hooks and CI.
+- **Optional AI incident analysis**, off by default. It never sees response data, every fact cites check ids, unsupported claims are removed automatically, and "insufficient evidence" is an allowed answer. It comes with an evaluation harness.
+
+## Words used in this README
+
+- **Monitor:** one API endpoint that Readback checks on a schedule.
+- **Contract:** what the API promises to return (its status codes and the shape of its JSON).
+- **Baseline:** the response shape Readback learned from healthy checks.
+- **Drift:** the live response no longer matches the contract or baseline.
+- **Incident:** a run of bad checks, grouped into one problem with a start and an end.
+
+## Quick start
+
+This runs everything on your own computer with a small built-in database, so there is nothing else to install. You need **Node.js 22.18 or newer** (developed on 26). Check with `node --version`.
+
+### 1. Install and configure
 
 ```bash
 npm install
-cp .env.example .env
-# Fill in API_TOKEN and CREDENTIALS_ENCRYPTION_KEYS (the file shows the one-liners
-# that generate them). DATABASE_URL=pglite:./data/pglite uses an embedded Postgres.
-
-npm run demo-api      # terminal 1: controllable demo API on :4000
-npm run dev           # terminal 2: API + worker on :3000
-npm run demo          # terminal 3: the 2-minute scripted walkthrough
+cp .env.example .env        # on Windows PowerShell: copy .env.example .env
 ```
 
-The dashboard: run `cd web && npm install && npm run build` once, then open http://localhost:3000 and sign in with your `API_TOKEN`. While developing the UI, `cd web && npm run dev` serves it on :5173 with hot reload.
+Open the new `.env` file and replace two placeholder values. Both can be generated with one command:
+
+| Setting | What it is | Generate it with |
+|---|---|---|
+| `API_TOKEN` | The password you will type to sign in to the dashboard | `node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))"` |
+| `CREDENTIALS_ENCRYPTION_KEYS` | A key that encrypts any API credentials you save | `node -e "console.log('k1:' + require('crypto').randomBytes(32).toString('base64'))"` |
+
+Paste each command's output after the `=` in `.env`. Leave `DATABASE_URL=pglite:./data/pglite` as it is; that is the built-in database. `.env` is ignored by git, so your secrets stay local.
+
+### 2. Build the dashboard (once)
+
+```bash
+cd web
+npm install
+npm run build
+cd ..
+```
+
+### 3. Start it
+
+Open three terminals in the project folder and run one command in each:
+
+```bash
+npm run demo-api      # terminal 1: a practice API on http://localhost:4000 that you can break on purpose
+npm run dev           # terminal 2: Readback itself (server and worker) on http://localhost:3000
+npm run demo          # terminal 3: a 2-minute scripted walkthrough (optional)
+```
+
+Now open **http://localhost:3000** and sign in with your `API_TOKEN`. If you ran the walkthrough, you will see monitors, an incident and a schema change to review.
+
+### If something doesn't work
+
+- **The page at localhost:3000 doesn't show the dashboard:** step 2 was skipped. Run it, then refresh.
+- **The dashboard rejects your token:** the token you typed differs from `API_TOKEN` in `.env`. Restart `npm run dev` after editing `.env`.
+- **"Port already in use":** another program is using 3000 or 4000. Stop it, or change `PORT` in `.env`.
+- **Working on the dashboard itself:** `cd web && npm run dev` serves it on http://localhost:5173 with hot reload.
 
 ### With Docker (real PostgreSQL)
 
+Use this if you'd rather run the full setup, with a real PostgreSQL database, in containers.
+
 ```bash
-cp .env.example .env    # set API_TOKEN and CREDENTIALS_ENCRYPTION_KEYS
+cp .env.example .env    # then set API_TOKEN and CREDENTIALS_ENCRYPTION_KEYS as above
 docker compose up --build
-# API + dashboard: http://localhost:3000    demo API: http://localhost:4000
-API_TOKEN=... DEMO_API_INTERNAL_URL=http://demo-api:4000 node scripts/demo.ts
 ```
 
-Compose runs `postgres`, `api` (HTTP only), `worker` (scheduler and webhooks) and `demo-api`.
+- Readback and its dashboard: http://localhost:3000
+- Practice API: http://localhost:4000
+- To run the walkthrough against it: `API_TOKEN=... DEMO_API_INTERNAL_URL=http://demo-api:4000 node scripts/demo.ts`
 
-### Monitoring real APIs locally
+Compose starts four containers: `postgres`, `api` (HTTP only), `worker` (scheduler and webhooks) and `demo-api`.
 
-A separate live-testing stack (`compose.live.yml`, dashboard on http://localhost:3080) monitors real, public APIs with its own database, settings and backups, and never touches the demo. See [docs/LOCAL-TESTING.md](docs/LOCAL-TESTING.md).
+### Watching real APIs on your own machine
+
+A separate setup (`compose.live.yml`, dashboard on http://localhost:3080) monitors real, public APIs. It has its own database, settings and backups and never touches the demo. See [docs/LOCAL-TESTING.md](docs/LOCAL-TESTING.md).
 
 ## The demo
 
-`demo-api/` is a deliberately controllable API. You switch what it returns with `POST /__control/scenario {"scenario": "<name>"}`:
+`demo-api/` is a practice API that you can break on purpose, so you can watch Readback catch each kind of problem. To change what it returns, send `POST /__control/scenario {"scenario": "<name>"}` (for example `renamed_field`). These are the scenarios:
 
 | Scenario | Behaviour | Detected as |
 |---|---|---|
@@ -102,7 +159,9 @@ A separate live-testing stack (`compose.live.yml`, dashboard on http://localhost
 | `slow` | 1.5 s delay | latency anomaly (degraded) once a baseline exists |
 | `timeout` | hangs | timeout |
 
-It also receives webhooks at `POST /webhooks` (view them at `GET /webhooks`), so you can see alerts without any external service.
+It also receives alerts at `POST /webhooks` (see them at `GET /webhooks`), so you can see notifications without Slack or any other service.
+
+A few screens from the demo:
 
 | Incident with evidence | Schema drift review | Latency baseline |
 |---|---|---|
@@ -114,7 +173,7 @@ It also receives webhooks at `POST /webhooks` (view them at `GET /webhooks`), so
 
 ## Contract checks in CI
 
-The same engine runs as a command-line tool, with no server or database:
+The same checks also run as a command-line tool, with no server or database. That makes it easy to stop a pull request that would break an API contract:
 
 ```bash
 # Would the new spec break existing clients? Exits 1 on a breaking change.
@@ -124,36 +183,48 @@ npm run cli -- diff openapi-old.yaml openapi-new.yaml
 npm run cli -- check --spec openapi.yaml --operation "GET /users/{id}" --url http://localhost:8080/users/1
 ```
 
-Exit codes are `0` (contract holds), `1` (contract broken) and `2` (usage or I/O error), so either command can gate a pull request. Add `--format json` for machine-readable output and `--fail-on warning` to be stricter. Try it on the bundled specs: `npm run cli -- diff demo-api/openapi.yaml demo-api/openapi-v2.yaml`.
+Both commands finish with an exit code your CI understands: `0` means the contract holds, `1` means it is broken, and `2` means the command was used wrongly or a file couldn't be read. Add `--format json` for machine-readable output, or `--fail-on warning` to be stricter.
+
+To see it work, compare the two bundled specs: `npm run cli -- diff demo-api/openapi.yaml demo-api/openapi-v2.yaml`.
 
 ## Contract lockfile and verified types
 
-Most APIs you call have no OpenAPI spec you can trust. For those, Readback keeps a **contract lockfile**: `readback.lock.json`, committed next to your code, records the response *shape* of every API your project depends on (field names, types, which fields are optional or nullable; never the values). CI re-calls each API and fails the build when the live shape stops matching, the way `package-lock.json` pins dependencies. TypeScript types are generated from the same file, so your code is typed against shapes that CI keeps checking.
+Most APIs you call don't come with an OpenAPI spec you can trust. For those, Readback keeps a **contract lockfile**, in the same spirit as `package-lock.json`:
+
+- `readback.lock.json` sits next to your code and records the *shape* of each API's response: field names, types, and which fields are optional or nullable. It never stores the values.
+- CI calls each API again and fails the build if the live shape no longer matches.
+- TypeScript types are generated from the same file, so your code is typed against shapes that CI keeps checking.
+
+Try it:
 
 ```bash
-# Record an API's shape from a few live responses (or import days of observations: lock pull)
+# 1. Record an API's shape from a few live responses (or import what Readback already learned: lock pull)
 npm run cli -- lock add "GitHub user" https://api.github.com/users/octocat --consume '$.login' --consume '$.public_repos'
 
-# Generate types from the lockfile
+# 2. Generate TypeScript types from the lockfile
 npm run cli -- types                      # writes readback-types.ts
 
-# In CI: fail on breaking changes, and on a stale types file
+# 3. In CI: fail on breaking changes, and on a types file that is out of date
 npm run cli -- lock verify
 npm run cli -- types --check
 ```
+
+Then use the generated types in your code:
 
 ```ts
 import type { GithubUser } from "./readback-types.ts";
 const user = (await res.json()) as GithubUser;   // optional and nullable fields are typed as observed
 ```
 
+Good to know:
+
 - **Only what you read counts.** With `--consume`, a change to a field your code doesn't use is reported but doesn't fail the build.
-- **When an API changes on purpose,** `lock update <key>` records the new shape (extending the old one, so a field seen as `null` last week isn't forgotten) and prints exactly what changed; then `types` regenerates the types and the diff shows up in review.
-- **Start from real history.** `lock pull --server <url>` imports the shapes a running Readback has already learned, with credentials replaced by `${ENV}` references.
-- **The fields your code reads, found from the code.** `lock scan src --write` uses the TypeScript compiler to follow every property access through the generated types and records exactly those paths as the consumed fields; `lock scan --check` fails CI when they drift apart.
-- **APIs behind a login** work too: `--login-url`, `--login-body` and `--use "Authorization: Bearer {body:$.token}"` run a login request first, with the password as an `${ENV}` reference.
-- **Used on this repository.** [`examples/consumer`](examples/consumer) locks the four public APIs the live stack watches, and [a workflow](.github/workflows/contracts.yml) verifies them daily. See [docs/CI-CONTRACTS.md](docs/CI-CONTRACTS.md) to do the same in your project.
-- **No secrets in the file.** Credentials must be written as environment references (`--header 'Authorization: Bearer ${GITHUB_TOKEN}'`); a lockfile containing a plain-text credential is refused on write and on read.
+- **When an API changes on purpose,** run `lock update <key>`. It records the new shape (keeping what it saw before, so a field that was `null` last week isn't forgotten) and prints exactly what changed. Then `types` regenerates the types, and the difference shows up in code review.
+- **Start from real history.** `lock pull --server <url>` imports the shapes a running Readback has already learned. Credentials are replaced by `${ENV}` references.
+- **Let your code say which fields it reads.** `lock scan src --write` uses the TypeScript compiler to find every field your code actually accesses and records them as the consumed fields. `lock scan --check` fails CI when the two stop matching.
+- **APIs behind a login** work too. `--login-url`, `--login-body` and `--use "Authorization: Bearer {body:$.token}"` make a login request first and use the token it returns. Write the password as an `${ENV}` reference.
+- **A working example is in this repository.** [`examples/consumer`](examples/consumer) locks four public APIs, and [a workflow](.github/workflows/contracts.yml) verifies them every day. [docs/CI-CONTRACTS.md](docs/CI-CONTRACTS.md) shows how to do the same in your project.
+- **No secrets in the file.** Write credentials as environment references (`--header 'Authorization: Bearer ${GITHUB_TOKEN}'`). A lockfile that contains a plain-text credential is refused, both when writing and when reading.
 
 ## Engineering decisions
 
