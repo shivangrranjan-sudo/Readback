@@ -103,6 +103,12 @@ describe("credential encryption", () => {
     assert.throws(() => decryptSecret(ring, env, "webhook"), /could not be decrypted/);
   });
 
+  it("still reads secrets stored under the old purpose prefix", () => {
+    const old = encryptSecret(ring, "kept", "contractpulse:monitor-auth");
+    assert.equal(decryptSecret(ring, old, "readback:monitor-auth"), "kept");
+    assert.throws(() => decryptSecret(ring, old, "readback:webhook-signing-secret"), /could not be decrypted/);
+  });
+
   it("supports key rotation", () => {
     const old = encryptSecret(ring, "legacy", "p");
     const rotated = parseKeyRing(`k2:${generateKey()},k1:${ring.keys.get("k1")!.toString("base64")}`);

@@ -6,7 +6,7 @@ import { encryptSecret } from "../security/secrets.ts";
 import type { ChannelKind } from "./format.ts";
 
 // bound into stored ciphertexts, never rename it
-export const WEBHOOK_SECRET_PURPOSE = "contractpulse:webhook-signing-secret";
+export const WEBHOOK_SECRET_PURPOSE = "readback:webhook-signing-secret";
 
 export interface Channel {
   id: number;

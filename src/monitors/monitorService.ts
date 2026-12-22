@@ -27,8 +27,8 @@ import {
 import type { SetupStepPublic, SetupStepRuntime, SetupStepSecret } from "../monitoring/setupStep.ts";
 
 // Bound into stored ciphertexts as associated data. Renaming breaks existing secrets.
-export const AUTH_PURPOSE = "contractpulse:monitor-auth";
-export const SETUP_PURPOSE = "contractpulse:monitor-setup-step";
+export const AUTH_PURPOSE = "readback:monitor-auth";
+export const SETUP_PURPOSE = "readback:monitor-setup-step";
 const DNS_PRECHECK_TIMEOUT_MS = 3000;
 
 export interface Monitor {

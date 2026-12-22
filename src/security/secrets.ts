@@ -42,6 +42,16 @@ export function encryptSecret(ring: KeyRing, plaintext: string, purpose: string)
 }
 
 export function decryptSecret(ring: KeyRing, envelope: string, purpose: string): string {
+  try {
+    return decryptWithPurpose(ring, envelope, purpose);
+  } catch (err) {
+    // secrets stored before the rename were bound to the old purpose prefix
+    if (!(err instanceof SecretsError) || !purpose.startsWith("readback:")) throw err;
+    return decryptWithPurpose(ring, envelope, "contractpulse:" + purpose.slice("readback:".length));
+  }
+}
+
+function decryptWithPurpose(ring: KeyRing, envelope: string, purpose: string): string {
   const parts = envelope.split(":");
   if (parts.length !== 5 || parts[0] !== "v1") throw new SecretsError("Unrecognised secret envelope");
   const [, keyId, ivB64, tagB64, ctB64] = parts as [string, string, string, string, string];
