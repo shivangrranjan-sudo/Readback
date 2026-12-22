@@ -105,3 +105,7 @@ npm run test:e2e    # needs the dashboard built
 ## Docs
 
 [Architecture](docs/ARCHITECTURE.md) · [API](docs/API.md) · [Security](docs/SECURITY.md) · [Decisions](docs/DECISIONS.md) · [Roadmap](docs/ROADMAP.md)
+
+## License
+
+[MIT](LICENSE)
