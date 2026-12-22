@@ -1,23 +1,3 @@
-/**
- * Command-line contract checks for CI pipelines. No server or database is
- * needed: these reuse the same engine the monitor uses, in one process.
- *
- *   readback diff <old-spec> <new-spec>
- *       Compare two OpenAPI documents from the client's point of view and
- *       fail the build when the new one would break existing clients.
- *
- *   readback check --spec <file> --operation "GET /users/{id}" --url <url>
- *       Call a running API once and validate the live response against the
- *       spec (plus optional status expectation).
- *
- *   readback lock add|pull|verify|update|remove   and   readback types
- *       The contract lockfile and the types generated from it (see lock.ts).
- *
- * Exit codes: 0 = contract holds, 1 = contract broken, 2 = usage or I/O error.
- *
- * The logic lives here as a pure function of (argv, io) so it can be tested
- * without spawning processes; src/cli.ts is the thin executable wrapper.
- */
 import { parseArgs } from "node:util";
 import { getOperationValidator, parseOpenApiDocument, SpecError, type ParsedSpec } from "../contract/openapi.ts";
 import { diffSpecs, type DiffSeverity, type SpecDiff } from "../contract/specDiff.ts";
@@ -160,9 +140,7 @@ async function checkCommand(args: string[], io: CliIo): Promise<number> {
   const body = values.body ?? null;
   const headers = withBodyContentType(parseHeaders(values.header as string[]), body);
 
-  // In CI the target is typically a service started by the pipeline itself
-  // (localhost, a container name). The person running the command chose the
-  // URL, so the server-side SSRF restriction doesn't apply to that one host.
+  // The user chose this URL, so let its host past the SSRF block.
   const port = url.port || (url.protocol === "https:" ? "443" : "80");
   const policy = createSsrfPolicy([`${url.hostname.replace(/^\[|\]$/g, "")}:${port}`]);
 

@@ -1,21 +1,4 @@
-/**
- * Check retention and hourly rollups.
- *
- * Raw checks are the most voluminous table (one row per monitor per
- * interval). We keep them for a retention period (default 30 days) for
- * detailed debugging, and keep hourly aggregates forever for uptime and
- * latency trends.
- *
- * Invariants:
- *  - An hour is only rolled up once it has completely ended, and re-rolling
- *    an hour is idempotent (UPSERT recomputes from the raw rows).
- *  - Raw checks are only deleted for hours that have already been rolled up,
- *    so deletion can never lose data that isn't represented in a rollup.
- *  - Checks referenced as incident evidence (opening/resolving checks and
- *    timeline events) are kept: incident history must stay explainable.
- *  - Deletion happens in bounded batches so it never holds long locks.
- *  - A transaction-scoped advisory lock ensures only one worker runs this.
- */
+// Raw checks are only deleted for hours that are already rolled up.
 import type { AppContext } from "../context.ts";
 import type { Queryable } from "../db/database.ts";
 
@@ -29,7 +12,6 @@ export interface RetentionResult {
   checksDeleted: number;
 }
 
-/** Roll up all fully-elapsed hours from `since` (inclusive) to the start of the current hour. */
 export async function rollupHours(db: Queryable, since: Date): Promise<number> {
   const r = await db.query(
     `INSERT INTO check_rollups (monitor_id, bucket_start, total, passed, degraded, failed, maintenance,
@@ -67,15 +49,13 @@ export async function runRetention(ctx: AppContext, opts: { retentionDays: numbe
     const lock = await tx.query<{ ok: boolean }>("SELECT pg_try_advisory_xact_lock($1) AS ok", [LOCK_ID]);
     if (!lock.rows[0]?.ok) return { ran: false, hoursRolledUp: 0, checksDeleted: 0 };
 
-    // Resume from the last rolled-up hour (re-rolling it in case late rows
-    // arrived), or from the oldest check when nothing has been rolled up yet.
+    // re-roll the last hour in case late rows arrived
     const from = await tx.query<{ since: Date | null }>(
       `SELECT COALESCE((SELECT max(bucket_start) FROM check_rollups), (SELECT min(started_at) FROM checks)) AS since`,
     );
     const since = from.rows[0]?.since;
     const hoursRolledUp = since ? await rollupHours(tx, since) : 0;
 
-    // Only delete inside hours that are now represented in rollups.
     let checksDeleted = 0;
     for (let i = 0; i < MAX_BATCHES_PER_RUN; i++) {
       const del = await tx.query(
@@ -106,7 +86,6 @@ export interface HistoryPoint {
   passed: number;
   degraded: number;
   failed: number;
-  /** Checks during maintenance windows; excluded from uptime. */
   maintenance: number;
   uptimePercent: number | null;
   latencyAvg: number | null;
@@ -115,12 +94,6 @@ export interface HistoryPoint {
   latencyMax: number | null;
 }
 
-/**
- * Long-term history for a monitor from rollups, at hourly or daily
- * resolution. Daily p50/p95 are approximated by the request-weighted mean of
- * the hourly percentiles (exact percentiles can't be merged from aggregates);
- * avg and max are exact.
- */
 export async function monitorHistory(
   db: Queryable,
   monitorId: number,
@@ -156,7 +129,7 @@ export async function monitorHistory(
       degraded: row.degraded,
       failed: row.failed,
       maintenance: row.maintenance,
-      // "Up" = the API answered acceptably; degraded (slow but correct) counts as up.
+      // degraded counts as up
       uptimePercent: judged ? round2(((row.passed + row.degraded) / judged) * 100) : null,
       latencyAvg: row.lat_count ? Math.round(row.lat_sum / row.lat_count) : null,
       latencyP50: row.p50 === null ? null : Math.round(row.p50),

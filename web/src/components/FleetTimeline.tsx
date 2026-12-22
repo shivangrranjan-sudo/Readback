@@ -1,20 +1,3 @@
-/**
- * Fleet timeline: every check of every monitor on one shared time axis.
- *
- * Per-monitor views can't show that five APIs failed in the same minute,
- * which usually means a shared dependency (DNS, a gateway, the database)
- * rather than five separate bugs. Here that reads as one vertical red band.
- * Hovering shows a crosshair across all lanes at that moment, plus the
- * nearest check in the lane under the pointer.
- *
- * When the window crosses midnight, a dashed line marks each new day and the
- * day's name sits under the axis, so "05:07" yesterday and "05:07" today
- * can't be mistaken for each other. Every tooltip names the day too.
- *
- * Hatched bands are periods when Readback itself wasn't running (laptop
- * asleep, container stopped). No ticks there doesn't mean "fine": it means
- * nobody was looking, and the band says so.
- */
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { api, type DashboardMonitor, type ObservationGap } from "../api.ts";
 import { clockTime, dayName, dayTime, navigate, Skeleton, spanText, startOfDay, timeRange, useData, useNow } from "../lib.tsx";
@@ -43,11 +26,7 @@ const MAX_LANES = 10;
 
 const COLOR: Record<TimelineCheck["status"], string> = { passed: "var(--good)", degraded: "var(--warning)", failed: "var(--critical)" };
 
-/**
- * Width of an element, kept current with ResizeObserver (so ticks are drawn in
- * real pixels). A callback ref, because the measured lane only appears once
- * data has loaded: it (re)attaches whenever the element mounts.
- */
+// callback ref: the element only mounts once data has loaded
 function useWidth(): [(el: HTMLElement | null) => void, number] {
   const [width, setWidth] = useState(0);
   const observer = useRef<ResizeObserver | null>(null);
@@ -62,7 +41,6 @@ function useWidth(): [(el: HTMLElement | null) => void, number] {
   return [ref, width];
 }
 
-/** Local midnights strictly inside (from, to], oldest first. */
 function midnightsBetween(from: number, to: number): number[] {
   const out: number[] = [];
   for (let m = startOfDay(to); m > from; m = startOfDay(m - 1)) out.unshift(m);
@@ -72,7 +50,6 @@ function midnightsBetween(from: number, to: number): number[] {
 export function FleetTimeline({ monitors }: { monitors: DashboardMonitor[] }) {
   const [minutes, setMinutes] = useState<number>(60);
   const [showAll, setShowAll] = useState(false);
-  // Live updates refresh this when a check lands; 30s is only the fallback.
   const [data] = useData(() => api<TimelineResponse>("GET", `/api/timeline?minutes=${minutes}`), [minutes], 30000);
   const now = useNow(15000);
   const [trackRef, width] = useWidth();
@@ -93,7 +70,6 @@ export function FleetTimeline({ monitors }: { monitors: DashboardMonitor[] }) {
     return map;
   }, [data]);
 
-  // Problems first, then alphabetical; paused monitors with nothing in the window are left out.
   const lanes = useMemo(
     () =>
       monitors
@@ -111,7 +87,6 @@ export function FleetTimeline({ monitors }: { monitors: DashboardMonitor[] }) {
   const onMove = (e: React.PointerEvent<HTMLDivElement>, monitorId: number, checks: TimelineCheck[]) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const px = e.clientX - rect.left;
-    // Nearest check within a few pixels, so the tooltip only claims a check you're actually on.
     let best: TimelineCheck | null = null;
     let bestD = 7;
     for (const c of checks) {
@@ -125,15 +100,11 @@ export function FleetTimeline({ monitors }: { monitors: DashboardMonitor[] }) {
   };
 
   const axis = (width < 420 ? [0, 0.5, 1] : [0, 0.25, 0.5, 0.75, 1]).map((f) => ({ f, label: f === 1 ? "now" : clockTime(from + span * f) }));
-  // Day boundaries in the window, and the day names shown under the axis:
-  // the first day at the left edge, then each new day from its midnight line.
   const midnights = midnightsBetween(from, now);
   const days = midnights.length === 0 ? [] : [
-    // Left-edge name only if the first midnight isn't right next to it (the labels would overlap).
     ...((midnights[0]! - from) / span > 0.12 ? [{ f: 0, label: dayName(from, now) }] : []),
     ...midnights.map((m) => ({ f: (m - from) / span, label: dayName(m, now) })),
   ];
-  // Gaps clipped to the visible window, in pixels.
   const gaps = (data?.gaps ?? []).map((g) => {
     const start = Math.max(new Date(g.startedAt).getTime(), from);
     const end = Math.min(g.endedAt ? new Date(g.endedAt).getTime() : now, now);
@@ -173,7 +144,6 @@ export function FleetTimeline({ monitors }: { monitors: DashboardMonitor[] }) {
 
       {data && lanes.length === 0 && <div className="small muted" style={{ padding: "6px 0 8px" }}>Checks will appear here as they run.</div>}
 
-      {/* One shared hatch pattern for every lane's gap bands. */}
       <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true">
         <defs>
           <pattern id={hatchId} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
@@ -210,7 +180,6 @@ export function FleetTimeline({ monitors }: { monitors: DashboardMonitor[] }) {
                       const cx = x(c.at);
                       if (cx < -tickW || cx > width + tickW) return null;
                       const fill = c.inMaintenance ? "var(--accent)" : COLOR[c.status];
-                      // Failures are drawn full height; healthy checks a little shorter, so red reads first.
                       const h = c.status === "passed" && !c.inMaintenance ? 12 : 18;
                       return <rect key={c.id} x={Math.round(cx - tickW / 2)} y={(18 - h) / 2} width={tickW} height={h} rx={1} fill={fill} opacity={c.inMaintenance ? 0.6 : 1} />;
                     })}
@@ -222,7 +191,6 @@ export function FleetTimeline({ monitors }: { monitors: DashboardMonitor[] }) {
 
           {hover && width > 0 && (
             <>
-              {/* The crosshair spans every lane: what else was happening at this moment? */}
               <div className="timeline-cursor" style={{ left: `calc(var(--lane-offset) + ${hover.x}px)` }} />
               <div
                 className="timeline-tip"

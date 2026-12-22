@@ -1,20 +1,4 @@
-/**
- * Helper commands for the live-testing stack (compose.live.yml).
- *
- *   node scripts/live.ts init                 create .env.live with fresh random secrets (never overwrites)
- *   node scripts/live.ts backup               pg_dump the live database into the backup folder (keeps the newest 14)
- *   node scripts/live.ts restore-test [file]  restore a backup (default: newest) into a scratch database and verify it
- *   node scripts/live.ts restore <file>       replace the live database with a backup (asks for confirmation)
- *
- * No dependencies and no custom cryptography: backups are PostgreSQL's own
- * custom-format dumps, made and restored by pg_dump / pg_restore inside the
- * stack's postgres container, so no PostgreSQL install is needed on Windows.
- *
- * Dumps are NOT encrypted. They contain monitor settings, webhook URLs and
- * (encrypted) API credentials, so they are written to a local, non-synced
- * folder outside the repository, and this script refuses repository and
- * cloud-synced locations.
- */
+// Usage: node scripts/live.ts init | backup | restore-test [file] | restore <file>
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
@@ -35,14 +19,10 @@ const SCRATCH_DB = "readback_restore";
 const PREVIOUS_DB = "readback_previous";
 const KEEP = 14;
 const PREFIX = "readback-live-";
-/** Path segments of common sync clients (OneDrive, "OneDrive - Org", Dropbox, Google Drive, iCloud Drive). */
 const SYNCED_FOLDER = /(^|[\\/])(onedrive[^\\/]*|dropbox|google drive|my drive|icloud ?drive)([\\/]|$)/i;
 
 class UserError extends Error {}
 
-// ---------------------------------------------------------------- helpers
-
-/** Runs `docker compose … <args>` for the live stack. */
 function compose(
   args: string[],
   opts: { stdin?: NodeJS.ReadableStream; stdout?: NodeJS.WritableStream; quiet?: boolean } = {},
@@ -66,7 +46,7 @@ function compose(
   });
 }
 
-/** Runs SQL statements one by one (each its own -c, so DROP/ALTER DATABASE work). */
+// one -c per statement so DROP/ALTER DATABASE work
 function psql(db: string, ...statements: string[]): Promise<string> {
   const cs = statements.flatMap((s) => ["-c", s]);
   return compose(["exec", "-T", "postgres", "psql", "-U", USER, "-d", db, "-v", "ON_ERROR_STOP=1", "-AtX", ...cs]);
@@ -108,7 +88,6 @@ function listBackups(dir: string): string[] {
     .map((f) => join(dir, f));
 }
 
-/** Custom-format dumps start with "PGDMP"; catches empty or truncated files early. */
 function assertDumpFile(file: string): void {
   if (!existsSync(file)) throw new UserError(`Backup file not found: ${file}`);
   const fd = openSync(file, "r");
@@ -122,7 +101,7 @@ function size(bytes: number): string {
   return bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-/** Copies a local file into the postgres container (via stdin, so Windows paths are never an issue). */
+// via stdin so Windows paths are never an issue
 async function copyIntoContainer(file: string, dest: string): Promise<void> {
   await compose(["exec", "-T", "postgres", "sh", "-c", `cat > ${dest}`], { stdin: createReadStream(file) });
 }
@@ -139,7 +118,6 @@ async function rowCounts(db: string, tables: string[]): Promise<Map<string, numb
   }));
 }
 
-/** Restores `file` into a fresh scratch database and checks it against the live schema. */
 async function restoreIntoScratch(file: string): Promise<void> {
   await copyIntoContainer(file, "/tmp/restore.dump");
   try {
@@ -183,8 +161,6 @@ async function confirm(question: string, expected: string): Promise<boolean> {
     rl.close();
   }
 }
-
-// ---------------------------------------------------------------- commands
 
 function init(): void {
   if (existsSync(ENV_FILE)) throw new UserError(".env.live already exists; not overwriting it.");
@@ -287,8 +263,6 @@ async function restore(arg: string | undefined): Promise<void> {
   }
   console.log(`Restored. The previous database is kept as "${PREVIOUS_DB}" (see docs/LOCAL-TESTING.md to undo or remove it).`);
 }
-
-// ---------------------------------------------------------------- main
 
 const [command, arg] = process.argv.slice(2);
 const commands: Record<string, () => unknown> = {

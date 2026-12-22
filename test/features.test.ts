@@ -1,7 +1,3 @@
-/**
- * Slack/Discord alert formatting, live updates (SSE), monitors-as-code
- * import/export and the public status page.
- */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { Server } from "node:http";
@@ -18,7 +14,6 @@ import { API_TOKEN, startStack } from "./helpers.ts";
 type Stack = Awaited<ReturnType<typeof startStack>>;
 const SPEC = readFileSync(path.resolve(import.meta.dirname, "..", "demo-api", "openapi.yaml"), "utf8");
 
-/** A second API server over the same stack, with non-default options. */
 async function serve(s: Stack, options: Partial<AppOptions>) {
   const app = createApp(s.ctx, { apiToken: API_TOKEN, ...options });
   const server: Server = await new Promise((resolve) => {
@@ -128,7 +123,6 @@ describe("live updates (Server-Sent Events)", () => {
     await s.stop();
   });
 
-  /** Read the stream until `predicate` matches the text received so far. */
   async function readUntil(res: Response, predicate: (text: string) => boolean, ms = 5000): Promise<string> {
     const reader = res.body!.getReader();
     const decoder = new TextDecoder();
@@ -236,7 +230,6 @@ describe("monitors as code (export / import)", () => {
     assert.equal(users.intervalSeconds, 60);
     assert.deepEqual(users.auth, { type: "bearer", configured: true }, "auth survives an import that does not mention it");
     assert.equal(users.openapi.path, "/users/{id}");
-    // The imported YAML string form works too, and is idempotent.
     const again = await s.call("POST", "/api/monitors/import", { document: await exportYaml() });
     assert.deepEqual(again.body.created, []);
     assert.equal((await s.call("GET", "/api/monitors")).body.count, 3);
@@ -263,7 +256,6 @@ describe("monitors as code (export / import)", () => {
     assert.deepEqual(r.body.created, []);
     assert.deepEqual((await s.call("GET", "/api/monitors")).body, before);
 
-    // Once the schema-level problems are fixed, destination policy is still enforced before any write.
     const ssrf = await s.call("POST", "/api/monitors/import", {
       document: { version: 1, monitors: [{ name: "Fine", url: `${s.demoUrl}/users` }, { name: "Internal", url: "http://169.254.169.254/latest/meta-data/" }] },
     });
@@ -337,8 +329,7 @@ describe("public status page", () => {
     const m = await s.call("POST", "/api/monitors", { name: "Rolled", url: `${s.demoUrl}/users`, maxRetries: 0, driftDetection: false });
     const id = m.body.monitor.id;
     await s.call("POST", `/api/monitors/${id}/check`);
-    // Yesterday: 9 of 10 up, already rolled up — plus a raw check in that same
-    // hour, which must not be counted a second time.
+    // plus a raw check in an already rolled-up hour, must not count twice
     await s.ctx.db.query(
       `INSERT INTO check_rollups (monitor_id, bucket_start, total, passed, degraded, failed, latency_count, latency_sum)
        VALUES ($1, date_trunc('hour', now() - interval '1 day'), 10, 8, 1, 1, 0, 0)`,
@@ -353,7 +344,6 @@ describe("public status page", () => {
     const fresh = await serve(s, { publicStatusPage: true }); // bypass the 10s cache
     const page = (await (await fetch(`${fresh.url}/public/status`)).json()) as { monitors: { name: string; uptimePercent: number }[] };
     await fresh.stop();
-    // 9 up of 10 yesterday + 1 up of 1 today = 10/11.
     assert.equal(page.monitors.find((x) => x.name === "Rolled")!.uptimePercent, 90.91);
   });
 });
@@ -444,7 +434,6 @@ describe("fleet timeline", () => {
     s.demo.setScenario("http_500");
     await s.call("POST", `/api/monitors/${a.body.monitor.id}/check`);
     s.demo.setScenario("normal");
-    // An old check outside the window is excluded.
     await s.ctx.db.query(
       "INSERT INTO checks (monitor_id, trigger, status, started_at, finished_at) VALUES ($1, 'scheduled', 'passed', now() - interval '3 hours', now() - interval '3 hours')",
       [a.body.monitor.id],

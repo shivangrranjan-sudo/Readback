@@ -30,21 +30,18 @@ export function monitorRoutes(ctx: AppContext): Router {
     res.json({ monitors: await dashboardSummary(ctx.db) });
   });
 
-  // Every check across all monitors in the last N minutes (the fleet timeline).
   r.get("/timeline", async (req, res) => {
     const q = z.object({ minutes: z.coerce.number().int().min(5).max(1440).default(60) }).safeParse(req.query);
     if (!q.success) throw badRequest("Invalid timeline query (minutes 5-1440)");
     res.json(await fleetTimeline(ctx.db, q.data.minutes));
   });
 
-  // Was Readback watching? Gaps, coverage and the worker's heartbeat.
   r.get("/coverage", async (req, res) => {
     const q = z.object({ hours: z.coerce.number().int().min(1).max(2160).default(24) }).safeParse(req.query);
     if (!q.success) throw badRequest("Invalid coverage query (hours 1-2160)");
     res.json(await coverageReport(ctx.db, q.data.hours));
   });
 
-  // The "Recent activity" feed on the Monitors page.
   r.get("/activity", async (req, res) => {
     res.json({ items: await listActivity(ctx.db, optionalInt(req.query.limit, "limit")) });
   });
@@ -60,7 +57,6 @@ export function monitorRoutes(ctx: AppContext): Router {
     res.status(201).json({ monitor: publicMonitor(monitor) });
   });
 
-  // Monitors as code: download every monitor's configuration (no secrets)...
   r.get("/monitors/export", async (req, res) => {
     const doc = await exportMonitors(ctx);
     if (req.query.format === "json") return void res.json(doc);
@@ -68,7 +64,6 @@ export function monitorRoutes(ctx: AppContext): Router {
     res.type("application/yaml").send(exportAsYaml(doc));
   });
 
-  // ...and apply such a document: existing names are updated, new names created.
   r.post("/monitors/import", async (req, res) => {
     const input = parseBody(
       z.object({
@@ -81,7 +76,6 @@ export function monitorRoutes(ctx: AppContext): Router {
     res.status(result.errors.length > 0 ? 422 : 200).json(result);
   });
 
-  // Try a configuration once without saving anything (the form's "Test" button).
   r.post("/monitors/test", async (req, res) => {
     const outcome = await testMonitorConfig(ctx, parseBody(monitorTestSchema, req.body));
     res.json({ result: outcome });
@@ -154,7 +148,6 @@ export function monitorRoutes(ctx: AppContext): Router {
     res.json({ monitor: publicMonitor(await resetLatencyBaseline(ctx, parseId(req.params.id))) });
   });
 
-  // ---- inferred schema baselines and drift
   r.get("/monitors/:id/baselines", async (req, res) => {
     const id = parseId(req.params.id);
     await getMonitor(ctx.db, id);
@@ -182,7 +175,6 @@ export function monitorRoutes(ctx: AppContext): Router {
     res.json(await acceptDrift(ctx, parseId(req.params.driftId, "drift id")));
   });
 
-  // Value drift: fields that started arriving null or empty (counts only, never values).
   r.get("/monitors/:id/value-drifts", async (req, res) => {
     const id = parseId(req.params.id);
     const rows = await ctx.db.query(
@@ -194,7 +186,6 @@ export function monitorRoutes(ctx: AppContext): Router {
     res.json({ valueDrifts: rows.rows });
   });
 
-  // Learned response shapes for the contract lockfile (`readback lock pull`). No secrets.
   r.get("/contracts", async (_req, res) => {
     res.json({ contracts: await listContracts(ctx) });
   });

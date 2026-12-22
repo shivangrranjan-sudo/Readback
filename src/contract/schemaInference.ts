@@ -1,26 +1,10 @@
-/**
- * Schema inference and drift detection for APIs without an OpenAPI spec.
- *
- * We infer a compact structural schema from observed responses. During a
- * learning period, observations are *merged* (union of types, intersection of
- * required keys) so legitimate variation — optional fields, nullable fields,
- * union types — is captured before we start judging responses. After that the
- * baseline is frozen; every later response is diffed against it, and changes
- * are only folded back in when a person explicitly accepts them.
- *
- * Only structure is stored, never values, so baselines contain no response data.
- */
 import { jsonTypeOf, type JsonType } from "./jsonTypes.ts";
 import { parsePath, pathMatchesPrefix, type PathSegment } from "./path.ts";
 
 export interface SchemaNode {
-  /** Sorted set of observed JSON types. "null" here means the field is nullable. */
   types: JsonType[];
-  /** Present when "object" is in types. */
   properties?: Record<string, SchemaNode>;
-  /** Keys present in every observed object at this location. */
   required?: string[];
-  /** Present when "array" is in types and at least one element has been seen. */
   items?: SchemaNode;
 }
 
@@ -43,8 +27,6 @@ export function inferSchema(value: unknown, depth = 0): SchemaNode {
     for (const k of keys) node.properties[k] = inferSchema(obj[k], depth + 1);
     node.required = [...keys].sort();
   } else if (t === "array") {
-    // Arrays are treated as homogeneous collections: element schemas are merged.
-    // We sample a bounded number of elements to keep large lists cheap.
     const arr = value as unknown[];
     let items: SchemaNode | undefined;
     for (const el of arr.slice(0, MAX_ARRAY_SAMPLE)) {
@@ -56,7 +38,6 @@ export function inferSchema(value: unknown, depth = 0): SchemaNode {
   return node;
 }
 
-/** Combine two schemas so the result accepts everything either accepted. */
 export function mergeSchemas(a: SchemaNode, b: SchemaNode): SchemaNode {
   const out: SchemaNode = { types: sortedUnique([...a.types, ...b.types]) };
 
@@ -69,8 +50,7 @@ export function mergeSchemas(a: SchemaNode, b: SchemaNode): SchemaNode {
       props[k] = pa && pb ? mergeSchemas(pa, pb) : (pa ?? pb)!;
     }
     out.properties = props;
-    // A key is required only if it was present in every observed object. If
-    // only one side ever saw an object, its required list stands.
+    // Required only if present in every observed object.
     if (a.required && b.required) out.required = a.required.filter((k) => b.required!.includes(k));
     else out.required = [...(a.required ?? b.required ?? [])];
   }
@@ -96,25 +76,17 @@ export interface SchemaChange {
   severity: ChangeSeverity;
   path: string;
   message: string;
-  /** For renames: the old and new property paths. */
   from?: string;
   to?: string;
   expectedTypes?: JsonType[];
   actualTypes?: JsonType[];
-  /** Set when the change is outside the monitor's consumed paths (downgraded to non-breaking). */
   outsideConsumerContract?: boolean;
 }
 
 export interface DiffOptions {
-  /** Paths (assertion path syntax) whose subtree is excluded from drift detection. */
   ignorePaths?: readonly string[];
 }
 
-/**
- * Compare an observed response schema (from a single response) against the
- * baseline. Missing optional properties and values that fall within an
- * already-observed union are not changes.
- */
 export function diffSchemas(baseline: SchemaNode, observed: SchemaNode, options: DiffOptions = {}): SchemaChange[] {
   const ignore: PathSegment[][] = (options.ignorePaths ?? []).map((p) => parsePath(p));
   const changes: SchemaChange[] = [];
@@ -127,8 +99,7 @@ function walk(base: SchemaNode, obs: SchemaNode, path: string, out: SchemaChange
   if (depth > MAX_DEPTH || obs.types.length === 0) return;
 
   const unexpected = obs.types.filter((t) => !base.types.includes(t));
-  // A field only ever seen as null has no known type yet (think `bio` on a user
-  // who never wrote one). Its first real value is information, not a break.
+  // Seen only as null so far: the first real value isn't a break.
   if (unexpected.length > 0 && base.types.length === 1 && base.types[0] === "null") {
     out.push({
       kind: "type_changed",
@@ -152,7 +123,6 @@ function walk(base: SchemaNode, obs: SchemaNode, path: string, out: SchemaChange
       expectedTypes: base.types,
       actualTypes: obs.types,
     });
-    // Structure under a changed type is not comparable.
     return;
   }
 
@@ -195,13 +165,6 @@ function walk(base: SchemaNode, obs: SchemaNode, path: string, out: SchemaChange
   }
 }
 
-/**
- * Heuristic: a required property that disappeared and a new property that
- * appeared under the same parent with the same type is most likely a rename.
- * We only pair them when the match is unambiguous (exactly one candidate on
- * each side for that type), and we label it as a rename while keeping the
- * old/new paths so a reviewer can judge.
- */
 function detectRenames(changes: SchemaChange[]): SchemaChange[] {
   const parentOf = (p: string) => p.slice(0, p.lastIndexOf("."));
   const typeKey = (c: SchemaChange) => (c.expectedTypes ?? c.actualTypes ?? []).join("|");
@@ -233,7 +196,6 @@ function detectRenames(changes: SchemaChange[]): SchemaChange[] {
   return [...changes.filter((c) => !consumed.has(c)), ...renames].sort((x, y) => x.path.localeCompare(y.path));
 }
 
-/** Stable identity for a set of changes, used to deduplicate drift events. */
 export function fingerprintChanges(changes: readonly SchemaChange[]): string {
   return changes
     .map((c) => `${c.kind}:${c.path}:${c.to ?? ""}:${(c.actualTypes ?? []).join("|")}`)

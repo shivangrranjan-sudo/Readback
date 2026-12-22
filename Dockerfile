@@ -1,6 +1,5 @@
 # syntax=docker/dockerfile:1
 
-# ---- build: compile TypeScript and the dashboard
 FROM node:24-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
@@ -10,11 +9,10 @@ COPY src ./src
 COPY demo-api ./demo-api
 RUN npm run build && cp demo-api/openapi.yaml dist/demo-api/
 
-# Dashboard (optional: skipped if web/ is absent)
+# optional, skipped if web/ is absent
 COPY web ./web
 RUN if [ -f web/package.json ]; then cd web && npm ci && npm run build; else mkdir -p web/dist; fi
 
-# ---- runtime: production dependencies only, non-root user
 FROM node:24-alpine AS runtime
 ENV NODE_ENV=production
 WORKDIR /app

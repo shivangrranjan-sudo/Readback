@@ -28,11 +28,6 @@ export async function latestAnalysis(db: Queryable, incidentId: number): Promise
   return r.rows[0] ?? null;
 }
 
-/**
- * Generate (or reuse) an analysis for an incident. If the evidence is
- * byte-identical to the last analysed evidence, the stored analysis is
- * returned without another model call.
- */
 export async function analyzeIncident(ctx: AppContext, incidentId: number, opts: { force?: boolean } = {}): Promise<StoredAnalysis> {
   if (!ctx.analyzer) {
     throw new AppError(503, "ai_disabled", "AI incident analysis is disabled. Set AI_ANALYSIS_ENABLED=true and configure ANTHROPIC_API_KEY.");

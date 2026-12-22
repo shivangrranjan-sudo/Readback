@@ -2,7 +2,6 @@ import { expect, test as base, type Page } from "@playwright/test";
 
 export const TOKEN = "e2e-test-token-0123456789abcdef";
 
-/** Sign in through the real form, with the "while you were away" notice already seen unless asked. */
 export async function signIn(page: Page, opts: { theme?: "light" | "dark"; keepNotice?: boolean } = {}) {
   await page.goto("/");
   await page.evaluate(({ theme, keepNotice }) => {

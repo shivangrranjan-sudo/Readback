@@ -1,25 +1,3 @@
-/**
- * Compare two versions of an OpenAPI document and classify every change by
- * its impact on API *clients* — the perspective Readback monitors from.
- *
- * Responses (what clients receive) — "be careful what you start sending":
- *   breaking  operation removed; documented 2xx status or media type removed;
- *             required property removed; property became optional; a type is
- *             now possible that wasn't before (incl. null); new enum value
- *   warning   optional property removed; response header removed; format or
- *             oneOf/anyOf composition changed (can't be judged structurally)
- *   info      property/status/media type/operation added; type narrowed;
- *             enum value removed; optional → required
- *
- * Requests (what clients send):
- *   breaking  new required parameter; parameter became required; request
- *             body became required
- *   warning   parameter removed
- *   info      optional parameter added
- *
- * The comparison is structural and conservative: when it can't prove a
- * change is safe it reports a warning rather than staying silent.
- */
 import { deref, HTTP_METHODS, normalisedDocument, type ParsedSpec } from "./openapi.ts";
 import { isPlainObject } from "./jsonTypes.ts";
 
@@ -29,7 +7,6 @@ export type DiffSeverity = "breaking" | "warning" | "info";
 export interface SpecChange {
   severity: DiffSeverity;
   kind: string;
-  /** Human-readable location, e.g. "response 200 application/json $.user.name". */
   location: string;
   message: string;
 }
@@ -48,9 +25,6 @@ export interface SpecDiff {
 
 const MAX_DEPTH = 40;
 
-// ------------------------------------------------------------ schema helpers
-
-/** Resolve $refs and flatten allOf into a single object schema. */
 function resolve(doc: AnyObject, schema: unknown, seen: Set<string> = new Set()): AnyObject {
   let s = schema;
   while (isPlainObject(s) && typeof s.$ref === "string") {
@@ -77,7 +51,7 @@ function resolve(doc: AnyObject, schema: unknown, seen: Set<string> = new Set())
 }
 
 function typesOf(s: AnyObject): Set<string> | null {
-  if (s.type === undefined) return null; // unconstrained
+  if (s.type === undefined) return null;
   const t = Array.isArray(s.type) ? (s.type as string[]) : [s.type as string];
   return new Set(t);
 }
@@ -94,8 +68,7 @@ function compareResponseSchema(
   refPairs: ReadonlySet<string> = new Set(),
 ): void {
   if (depth > MAX_DEPTH) return;
-  // Recursive schemas (a Node containing a Node): once we are comparing the
-  // same pair of $refs again along this path, everything below repeats.
+  // Recursive schemas: stop once the same $ref pair repeats on this path.
   const refA = isPlainObject(oldRaw) && typeof oldRaw.$ref === "string" ? oldRaw.$ref : "";
   const refB = isPlainObject(newRaw) && typeof newRaw.$ref === "string" ? newRaw.$ref : "";
   let pairs = refPairs;
@@ -106,17 +79,16 @@ function compareResponseSchema(
   }
   const a = resolve(oldDoc, oldRaw);
   const b = resolve(newDoc, newRaw);
-  if (a.$recursive || b.$recursive) return; // recursive structure: compared at its first occurrence
+  if (a.$recursive || b.$recursive) return;
   const loc = `${where} ${path}`;
 
-  // Types
   const ta = typesOf(a);
   const tb = typesOf(b);
   if (ta && !tb) {
     out.push({ severity: "breaking", kind: "type_unconstrained", location: loc, message: `${path}: type constraint removed (was ${[...ta].join(" | ")})` });
   } else if (ta && tb) {
     const added = [...tb].filter((t) => !ta.has(t));
-    // integer → number is reported once, as a widening, not also as "no longer integer".
+    // integer -> number is reported once, as a widening.
     const removed = [...ta].filter((t) => !tb.has(t) && !(t === "integer" && tb.has("number")));
     for (const t of added) {
       const widening = t === "number" && ta.has("integer");
@@ -132,7 +104,6 @@ function compareResponseSchema(
     }
   }
 
-  // Enums
   if (Array.isArray(a.enum) || Array.isArray(b.enum)) {
     const ea = Array.isArray(a.enum) ? a.enum.map((v) => JSON.stringify(v)) : null;
     const eb = Array.isArray(b.enum) ? b.enum.map((v) => JSON.stringify(v)) : null;
@@ -156,7 +127,6 @@ function compareResponseSchema(
     }
   }
 
-  // Object properties
   const pa = isPlainObject(a.properties) ? a.properties : {};
   const pb = isPlainObject(b.properties) ? b.properties : {};
   const ra = new Set(Array.isArray(a.required) ? (a.required as string[]) : []);
@@ -184,16 +154,13 @@ function compareResponseSchema(
     }
   }
 
-  // Arrays
   if (a.items !== undefined || b.items !== undefined) {
     compareResponseSchema(oldDoc, newDoc, a.items, b.items, where, `${path}[*]`, out, depth + 1, pairs);
   }
 }
 
-// --------------------------------------------------------- operation helpers
-
 interface Param {
-  key: string; // "query:limit"
+  key: string;
   required: boolean;
 }
 
@@ -218,7 +185,6 @@ function compareOperation(oldDoc: AnyObject, newDoc: AnyObject, path: string, me
   const oa = oldItem[method] as AnyObject;
   const ob = newItem[method] as AnyObject;
 
-  // Request side
   const pa = paramsOf(oldDoc, oldItem, oa);
   const pb = paramsOf(newDoc, newItem, ob);
   for (const [key, p] of pb) {
@@ -236,7 +202,6 @@ function compareOperation(oldDoc: AnyObject, newDoc: AnyObject, path: string, me
     out.push({ severity: "breaking", kind: "request_body_required", location: "request body", message: "request body is now required" });
   }
 
-  // Responses
   const respA = deref(oldDoc, oa.responses);
   const respB = deref(newDoc, ob.responses);
   const ra = isPlainObject(respA) ? respA : {};
@@ -256,7 +221,6 @@ function compareOperation(oldDoc: AnyObject, newDoc: AnyObject, path: string, me
     const b = deref(newDoc, rb[code]);
     if (!isPlainObject(a) || !isPlainObject(b)) continue;
 
-    // headers
     const ha = deref(oldDoc, a.headers);
     const hb = deref(newDoc, b.headers);
     const hA = isPlainObject(ha) ? ha : {};
@@ -271,7 +235,6 @@ function compareOperation(oldDoc: AnyObject, newDoc: AnyObject, path: string, me
       }
     }
 
-    // content
     const ca = isPlainObject(a.content) ? a.content : {};
     const cb = isPlainObject(b.content) ? b.content : {};
     for (const media of Object.keys(ca)) {

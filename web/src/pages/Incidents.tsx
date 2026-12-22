@@ -42,7 +42,6 @@ interface IncidentDetailResponse {
   events: { id: number; kind: string; checkId: number | null; details: Record<string, unknown>; createdAt: string }[];
   evidence: CheckSummary[];
   notifications: { id: number; event: string; status: string; attempts: number; lastError: string | null; deliveredAt: string | null; channelName: string }[];
-  /** Periods Readback wasn't running, during the incident or just before it opened. */
   blindSpots?: ObservationGap[];
 }
 

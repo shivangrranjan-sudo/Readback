@@ -1,11 +1,6 @@
-# Local / demo stack: PostgreSQL, API, worker and the controllable demo API.
-#
-#   cp .env.example .env    # then set API_TOKEN and CREDENTIALS_ENCRYPTION_KEYS
-#   docker compose up --build
-#
-# Dashboard + API: http://localhost:3000   Demo API: http://localhost:4000
+# cp .env.example .env, then: docker compose up --build
 
-# Fixed, so container and volume names don't depend on the checkout folder's name.
+# fixed so names don't depend on the folder name
 name: readback
 
 x-app-env: &app-env
@@ -14,8 +9,7 @@ x-app-env: &app-env
   DATABASE_URL: postgres://readback:${POSTGRES_PASSWORD:-readback}@postgres:5432/readback
   API_TOKEN: ${API_TOKEN:?set API_TOKEN in .env}
   CREDENTIALS_ENCRYPTION_KEYS: ${CREDENTIALS_ENCRYPTION_KEYS:?set CREDENTIALS_ENCRYPTION_KEYS in .env}
-  # The demo API lives on the private compose network, so it must be explicitly
-  # allow-listed. Remove this in any real deployment.
+  # demo only, remove in a real deployment
   SSRF_ALLOWED_HOSTS: demo-api:4000
   LOG_LEVEL: ${LOG_LEVEL:-info}
 
@@ -33,7 +27,6 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
-    # Not published to the host: only the app containers can reach it.
 
   api:
     build: .

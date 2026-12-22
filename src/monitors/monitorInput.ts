@@ -1,13 +1,10 @@
-/**
- * Validation of monitor configuration supplied through the API.
- */
 import { z } from "zod";
 import { assertionListSchema } from "../contract/assertions.ts";
 import { parsePath } from "../contract/path.ts";
 import { isSensitiveHeaderName } from "../monitoring/httpClient.ts";
 
 const HEADER_NAME = /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,100}$/;
-/** Headers the HTTP client controls; letting users set them invites request smuggling or confusion. */
+// the HTTP client owns these; letting users set them invites request smuggling
 const RESERVED_HEADERS = new Set([
   "host", "content-length", "transfer-encoding", "connection", "upgrade", "te", "trailer", "keep-alive",
   "proxy-connection", "expect",
@@ -44,7 +41,6 @@ export const authInputSchema = z.discriminatedUnion("type", [
 ]);
 export type AuthSecret = z.infer<typeof authInputSchema>;
 
-/** The non-secret description of a monitor's auth, safe to return from the API. */
 export interface AuthMeta {
   type: AuthSecret["type"];
   headerName?: string;
@@ -81,11 +77,7 @@ const extractSchema = z
   ])
   .refine((e) => !RESERVED_HEADERS.has(e.toHeader.toLowerCase()), { message: "Cannot inject a reserved header" });
 
-/**
- * Optional request run before each check (e.g. a login). Values extracted
- * from its response are injected as headers into the monitored request.
- * body and auth are secrets: encrypted at rest, never returned.
- */
+// body and auth are secrets: encrypted at rest, never returned
 export const setupStepInputSchema = z
   .object({
     url: z.string().trim().min(1).max(2048),
@@ -99,13 +91,11 @@ export const setupStepInputSchema = z
 export type SetupStepInput = z.infer<typeof setupStepInputSchema>;
 export type Extraction = SetupStepInput["extract"][number];
 
-/** All fields optional — used for PATCH. Creation additionally requires name and url. */
 export const monitorFieldsSchema = z.object({
   name: z.string().trim().min(1).max(200),
   url: z.string().trim().min(1).max(2048),
   method: z.enum(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]),
   headers: headersSchema,
-  /** Request body: a string, or any JSON value (which will be serialised and sent as application/json). */
   body: z.unknown().nullable(),
   auth: authInputSchema.nullable(),
   assertions: assertionListSchema,
@@ -119,7 +109,6 @@ export const monitorFieldsSchema = z.object({
     .nullable(),
   driftDetection: z.boolean(),
   schemaIgnorePaths: z.array(ignorePath).max(50),
-  /** Fields this monitor's client depends on (consumer-driven contract). Empty = whole response. */
   consumedPaths: z.array(ignorePath).max(100),
   setupStep: setupStepInputSchema.nullable(),
   baselineSamples: z.number().int().min(1).max(100),
@@ -160,7 +149,6 @@ export const MONITOR_DEFAULTS = {
   enabled: true,
 } as const satisfies Omit<z.infer<typeof monitorFieldsSchema>, "name" | "url">;
 
-/** Normalise a body value for storage: strings as-is, JSON values serialised. */
 export function serialiseBody(body: unknown): { body: string | null; isJson: boolean } {
   if (body === null || body === undefined) return { body: null, isJson: false };
   if (typeof body === "string") return { body, isJson: false };

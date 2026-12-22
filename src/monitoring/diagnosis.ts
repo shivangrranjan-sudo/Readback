@@ -1,41 +1,9 @@
-/**
- * "Is it me or them?", part 2: a verdict for every bad check.
- *
- *   local    your side: the machine running Readback couldn't reach anything
- *   remote   their side: their server, DNS or response is the problem
- *   config   Readback's own settings stopped the check (blocked address, bad config)
- *   unclear  the evidence doesn't point one way (said honestly, not guessed)
- *
- * Evidence, in order of strength:
- *   1. Did the API answer at all? Any HTTP response proves the network path
- *      works, so an error status or a broken contract is always "remote".
- *   2. For "couldn't reach it" failures: did unrelated reference sites answer
- *      at the same moment (connectivity.ts)? If not, it's local.
- *   3. Which phase the request failed in, or (for slow checks) which phase got
- *      slower compared with this monitor's recent healthy checks: a slow
- *      server shows up as "waiting", a slow network as DNS/connect/TLS.
- *
- * This is a pure function: no I/O, so each rule is unit-tested. It records a
- * verdict only; it does not change whether incidents open or alerts are sent.
- */
 import type { CheckStatus, FailureKind } from "./checkRunner.ts";
 import type { PhaseTimings, RequestPhase } from "./httpClient.ts";
 import type { ProbeResult } from "./connectivity.ts";
 
 export type Verdict = "local" | "remote" | "config" | "unclear";
 
-/**
- * How much the evidence supports the verdict. A verdict is an inference, not
- * a measurement, so it says how sure it is:
- *   strong    measured directly, or several independent signals agree
- *             (the API answered with an error; reference sites unreachable;
- *             only their server's own step was slow)
- *   moderate  one good signal, or signals not taken at exactly the same
- *             moment (the reference check runs just after the request)
- *   weak      not enough to say (used with "unclear")
- * Only strong evidence gets a flat "Your side" / "Their side"; moderate
- * evidence is worded "Probably ...".
- */
 export type Evidence = "strong" | "moderate" | "weak";
 
 export interface PhaseComparison {
@@ -47,11 +15,8 @@ export interface PhaseComparison {
 export interface Diagnosis {
   verdict: Verdict;
   evidence: Evidence;
-  /** One sentence, used in the dashboard and in alerts. */
   summary: string;
-  /** The evidence behind the verdict, one fact per entry. */
   reasons: string[];
-  /** For slow checks: the phase that grew the most against its usual value. */
   slowestPhase: PhaseComparison | null;
   probe: ProbeResult | null;
 }
@@ -64,49 +29,29 @@ export interface DiagnosisInput {
   httpStatus: number | null;
   errorMessage: string | null;
   timings: PhaseTimings | null;
-  /** The monitored host, for wording. */
   host: string;
-  /** Null when no reference check was made (disabled or not needed). */
   probe: ProbeResult | null;
-  /** Median phase times of this monitor's recent healthy checks. */
   typical: TypicalTimings | null;
-  /**
-   * Seconds since Readback resumed watching after a gap (the machine woke up,
-   * the stack restarted), when that was recent; and how long the gap was.
-   * The first requests after a wake-up are slow on our side: Wi-Fi is still
-   * reconnecting and DNS caches are cold.
-   */
   resumed?: { secondsAgo: number; gapSeconds: number | null } | null;
-  /**
-   * How fast the reference sites usually answer (median of the fastest site
-   * over recent reference checks). Lets "slow" mean slow *for this machine*:
-   * on a home connection they answer in ~100-150 ms, so 600 ms is a 5x slowdown
-   * even though it is under any fixed threshold.
-   */
   probeTypicalMs?: number | null;
-  /** Earlier slow checks of this monitor (last 7 days) whose slowest step was the same. */
   recurrences?: number;
 }
 
-/** Checks this soon after Readback resumes may still be paying for the wake-up. */
 export const RESUME_WARMUP_SECONDS = 180;
 
 const NETWORK_PHASES: ReadonlySet<RequestPhase> = new Set(["dns", "connect", "tls"]);
 
-/** The fastest reference site's answer time, if any answered. */
 export function fastestReference(probe: ProbeResult | null): number | null {
   const times = (probe?.targets ?? []).filter((t) => t.reachable && t.latencyMs !== null).map((t) => t.latencyMs!);
   return times.length > 0 ? Math.min(...times) : null;
 }
 
-/** Reference sites noticeably slower than usual (2x, and at least +100 ms): our connection is sluggish. */
 export function referencesSomewhatSlower(probe: ProbeResult | null, typicalMs: number | null | undefined): boolean {
   const fastest = fastestReference(probe);
   if (fastest === null || !typicalMs) return false;
   return fastest > Math.max(2 * typicalMs, typicalMs + 100);
 }
 
-/** How many network steps (DNS, connect, TLS) took at least twice their usual time (and 50 ms more). */
 export function slowNetworkSteps(timings: PhaseTimings | null, typical: TypicalTimings | null): RequestPhase[] {
   if (!timings || !typical) return [];
   return (["dns", "connect", "tls"] as const).filter((p) => {
@@ -116,7 +61,6 @@ export function slowNetworkSteps(timings: PhaseTimings | null, typical: TypicalT
   });
 }
 
-/** Reference sites this much slower than usual mean OUR connection is slow (3x, and at least +250 ms). */
 export function referencesSlowerThanUsual(probe: ProbeResult | null, typicalMs: number | null | undefined): boolean {
   const fastest = fastestReference(probe);
   if (fastest === null || !typicalMs) return false;
@@ -146,9 +90,7 @@ export const PHASE_NAMES: Record<RequestPhase, string> = {
   download: "downloading the response",
 };
 
-/** Failures where the API never answered: only these (plus slow checks) need a reference check. */
 const UNREACHED: ReadonlySet<FailureKind> = new Set(["timeout", "network_error", "setup_failed"]);
-/** Failures that happen after the API answered: the network demonstrably works. */
 const ANSWERED: ReadonlySet<FailureKind> = new Set([
   "http_error",
   "unexpected_content_type",
@@ -160,7 +102,6 @@ const ANSWERED: ReadonlySet<FailureKind> = new Set([
   "redirect_error",
 ]);
 
-/** Whether this outcome needs the reference-site check to be diagnosed. */
 export function needsProbe(o: { status: CheckStatus; failureKind: FailureKind | null }): boolean {
   if (o.status === "passed") return false;
   if (o.status === "degraded") return true;
@@ -185,7 +126,6 @@ function answeredSummary(kind: FailureKind, httpStatus: number | null): string {
   return "Their side: the API answered, but the response broke the contract.";
 }
 
-/** Median of each phase over recent healthy checks (at least 5 samples per phase). */
 export function typicalTimings(samples: PhaseTimings[]): TypicalTimings | null {
   const out: TypicalTimings = {};
   for (const phase of PHASES) {
@@ -200,7 +140,6 @@ export function typicalTimings(samples: PhaseTimings[]): TypicalTimings | null {
   return Object.keys(out).length > 0 ? out : null;
 }
 
-/** The phase that grew the most compared with its typical value. */
 export function slowestPhase(timings: PhaseTimings | null, typical: TypicalTimings | null): PhaseComparison | null {
   if (!timings || !typical) return null;
   let best: PhaseComparison | null = null;
@@ -213,13 +152,11 @@ export function slowestPhase(timings: PhaseTimings | null, typical: TypicalTimin
   return best && best.ms > best.typicalMs ? best : null;
 }
 
-/** "Your side" / "Probably your side" / "Their side" / "Probably their side". */
 export function sideWords(verdict: Verdict, evidence: Evidence): string {
   const side = verdict === "local" ? "your side" : "their side";
   return evidence === "strong" ? side[0]!.toUpperCase() + side.slice(1) : `Probably ${side}`;
 }
 
-/** Everything that left this computer was slow: the words, without overclaiming which part. */
 const OUR_SIDE_PARTS = "This computer, its Wi-Fi or network, the router, or the internet provider was struggling at that moment.";
 
 export function diagnose(input: DiagnosisInput): Diagnosis | null {
@@ -234,20 +171,13 @@ export function diagnose(input: DiagnosisInput): Diagnosis | null {
     probe,
   });
 
-  // ---- Slow (degraded) checks: where did the extra time go?
   if (status === "degraded") {
     const slowest = slowestPhase(input.timings, input.typical);
-    // Our connection is the problem if the reference sites were clearly slow, or
-    // somewhat slow while this request was slow in a way only a struggling local
-    // network explains: the address lookup (our resolver), or several network
-    // steps at once (everything on the line was slow, not one destination).
     const stepsSlow = slowNetworkSteps(input.timings, input.typical);
     const sluggish =
       referencesSomewhatSlower(probe, input.probeTypicalMs) &&
       (stepsSlow.length >= 2 || slowestPhase(input.timings, input.typical)?.phase === "dns");
     const ourNetworkBad = probe !== null && (!probe.reachable || probe.slow || referencesSlowerThanUsual(probe, input.probeTypicalMs) || sluggish);
-    // Just after Readback resumed (laptop woke, stack restarted), extra time in
-    // the network steps is our machine reconnecting, not the API.
     const justResumed = input.resumed && input.resumed.secondsAgo <= RESUME_WARMUP_SECONDS ? input.resumed : null;
     const fastest = fastestReference(probe);
     const ratio = fastest !== null && input.probeTypicalMs ? fastest / input.probeTypicalMs : null;
@@ -255,8 +185,6 @@ export function diagnose(input: DiagnosisInput): Diagnosis | null {
       fastest !== null && input.probeTypicalMs
         ? [`Reference sites usually answer in about ${Math.round(input.probeTypicalMs)} ms; this time the fastest took ${fastest} ms (${ratio! >= 1.95 ? `${Math.round(ratio!)}x` : "a little"} slower).`]
         : [];
-    // Strong: the reference sites were unreachable or far slower than usual AND
-    // the request was slow in a "shared" way (address lookup, or several steps).
     const ourSideStrong =
       probe !== null && (!probe.reachable || ((probe.slow || referencesSlowerThanUsual(probe, input.probeTypicalMs)) && (stepsSlow.length >= 2 || slowest?.phase === "dns")));
     const caveat = "The reference check ran just after this request, not at the same instant.";
@@ -265,7 +193,6 @@ export function diagnose(input: DiagnosisInput): Diagnosis | null {
       const away = justResumed.gapSeconds ? ` after ${spanWords(justResumed.gapSeconds)} without monitoring` : "";
       const detail = slowest ? `; ${PHASE_NAMES[slowest.phase]} took ${slowest.ms} ms (usually ${slowest.typicalMs} ms)` : "";
       const when = justResumed.secondsAgo < 5 ? "Readback had just resumed" : `Readback had resumed ${spanWords(justResumed.secondsAgo)} earlier`;
-      // Two independent signals (the wake-up and slow reference sites) make it strong.
       const ev: Evidence = ourNetworkBad ? "strong" : "moderate";
       return make("local", ev, `${sideWords("local", ev)}: this computer's connection was still waking up${detail}. ${when}${away}.`, [
         "The first requests after a computer wakes up are slow while Wi-Fi reconnects and DNS caches refill; this usually clears within a minute.",
@@ -278,7 +205,6 @@ export function diagnose(input: DiagnosisInput): Diagnosis | null {
     }
     const detail = `${PHASE_NAMES[slowest.phase]} took ${slowest.ms} ms (usually ${slowest.typicalMs} ms)`;
     if (slowest.phase === "wait") {
-      // Measured directly: the network steps were normal, their server's own step was not.
       return make("remote", "strong", `${sideWords("remote", "strong")}: their server was slow to answer; ${detail}.`, [
         "Looking up the address, connecting and the handshake took their usual time, so the network path was fine.",
       ], slowest);
@@ -295,9 +221,6 @@ export function diagnose(input: DiagnosisInput): Diagnosis | null {
       ], slowest);
     }
     if (probe && (slowest.phase === "connect" || slowest.phase === "tls")) {
-      // Your connection looked fine and their server answered at its usual
-      // speed, so the extra time was in reaching THEM: their hosting, load
-      // balancer or CDN edge, or the route to it. A repeating pattern makes it strong.
       const ev: Evidence = (input.recurrences ?? 0) >= 2 ? "strong" : "moderate";
       return make("remote", ev, `${sideWords("remote", ev)}, on the way to their servers: ${detail}, while your connection to other sites was normal.`, [
         ...(input.probeTypicalMs ? [`Reference sites answered at their usual speed (about ${Math.round(input.probeTypicalMs)} ms).`] : []),
@@ -312,7 +235,6 @@ export function diagnose(input: DiagnosisInput): Diagnosis | null {
     return make("unclear", "weak", `The network is slower than usual: ${detail}. No reference check was made, so it could be either side.`, [...again], slowest);
   }
 
-  // ---- Failed checks
   if (kind === "blocked" || kind === "configuration_error") {
     return make("config", "strong", "Readback's own settings stopped this check (security policy or monitor configuration).", input.errorMessage ? [input.errorMessage] : []);
   }
@@ -339,7 +261,6 @@ export function diagnose(input: DiagnosisInput): Diagnosis | null {
   if (probe.slow || referencesSlowerThanUsual(probe, input.probeTypicalMs)) {
     return make("unclear", "weak", `Could not reach ${input.host}${where}, and your own connection was slow at the same time; it may be either side.`, []);
   }
-  // The reference sites answered just after: moderate, since it wasn't the same instant.
   const s = sideWords("remote", "moderate");
   const remoteBy: Record<RequestPhase, string> = {
     dns: `${s}: the host name ${input.host} could not be looked up (DNS), while other sites resolve normally.`,

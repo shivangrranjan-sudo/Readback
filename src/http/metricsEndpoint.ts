@@ -1,13 +1,12 @@
 import type { AppContext } from "../context.ts";
 import { gauge, metrics } from "../lib/metrics.ts";
 
-/** Render all metrics: process-local instruments + DB-derived gauges. */
 export async function renderMetrics(ctx: AppContext): Promise<string> {
   const db = ctx.db;
   const [monitors, incidents, lag, outbox, oldestPending] = await Promise.all([
     db.query<{ enabled: boolean; n: number }>("SELECT enabled, count(*)::int AS n FROM monitors GROUP BY enabled"),
     db.query<{ n: number }>("SELECT count(*)::int AS n FROM incidents WHERE status = 'open'"),
-    // How far behind schedule the most overdue, unleased monitor is. Healthy ≈ poll interval.
+    // lag of the most overdue unleased monitor; healthy is about the poll interval
     db.query<{ lag: number | null }>(
       `SELECT EXTRACT(EPOCH FROM now() - min(next_run_at))::float AS lag FROM monitors
         WHERE enabled AND next_run_at <= now() AND (lease_expires_at IS NULL OR lease_expires_at < now())`,

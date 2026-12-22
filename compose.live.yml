@@ -1,16 +1,4 @@
-# Live-testing stack: Readback monitoring real, public APIs on this machine.
-#
-# Separate from the demo stack (docker-compose.yml) in every way that matters:
-#   - its own Compose project, so containers, network and volume never mix;
-#   - its own settings file (.env.live, git-ignored), never the development .env;
-#   - no demo API and no SSRF allow-list: only public addresses can be monitored.
-#
-#   npm run live:init     # once: create .env.live with fresh random secrets
-#   npm run live:up       # start (builds the image the first time; dashboard: http://localhost:3080)
-#   npm run live:update   # rebuild from the current working tree and restart
-#   npm run live:down     # stop; data is kept
-#
-# See docs/LOCAL-TESTING.md.
+# Live-testing stack. npm run live:init once, then live:up / live:update / live:down.
 
 name: readback-live
 
@@ -19,7 +7,7 @@ x-app: &app
   image: readback-live:local
   init: true
   restart: unless-stopped
-  # Longer than the app's own 90 s shutdown deadline, so in-flight checks can finish.
+  # longer than the app's 90 s shutdown deadline
   stop_grace_period: 95s
   depends_on:
     postgres:
@@ -33,7 +21,7 @@ x-app: &app
 x-app-env: &app-env
   NODE_ENV: production
   HOST: 0.0.0.0
-  # :? makes Compose refuse to start without .env.live (it would otherwise fall back to .env).
+  # :? refuses to start without .env.live
   DATABASE_URL: postgres://readback:${POSTGRES_PASSWORD:?run with --env-file .env.live (npm run live:up)}@postgres:5432/readback
   API_TOKEN: ${API_TOKEN:?set API_TOKEN in .env.live}
   CREDENTIALS_ENCRYPTION_KEYS: ${CREDENTIALS_ENCRYPTION_KEYS:?set CREDENTIALS_ENCRYPTION_KEYS in .env.live}
@@ -43,7 +31,6 @@ x-app-env: &app-env
   AI_ANALYSIS_ENABLED: "false"
   CHECK_RETENTION_DAYS: ${CHECK_RETENTION_DAYS:-30}
   LOG_LEVEL: ${LOG_LEVEL:-info}
-  # "Is it me or them?": off until you trust the verdicts (see .env.live.example).
   HOLD_ALERTS_WHEN_LOCAL: ${HOLD_ALERTS_WHEN_LOCAL:-false}
 
 services:
@@ -63,7 +50,6 @@ services:
       timeout: 3s
       retries: 20
     logging: *logging
-    # No published port: only the app containers can reach the database.
 
   api:
     <<: *app
@@ -71,7 +57,6 @@ services:
       <<: *app-env
       RUN_WORKER: "false"
     ports:
-      # Loopback only: the dashboard is not reachable from other devices.
       - "127.0.0.1:${LIVE_PORT:-3080}:3000"
 
   worker:
@@ -84,5 +69,5 @@ services:
       disable: true
 
 volumes:
-  # Becomes "readback-live_pgdata". Only `docker compose down -v` deletes it; never use -v here.
+  # down -v deletes this, never use -v here
   pgdata:

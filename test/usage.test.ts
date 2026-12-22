@@ -1,8 +1,3 @@
-/**
- * `readback lock scan`: finding the fields the code reads, from the code.
- * Uses real files in a temporary folder, because the TypeScript compiler
- * reads them from disk.
- */
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -29,7 +24,6 @@ const LOCK: Lockfile = {
   },
 };
 
-// Every pattern the scanner must understand, each commented with what it reads.
 const CODE = `
 import type { Weather, Video } from "./readback-types.ts";
 
@@ -108,7 +102,6 @@ describe("lock scan", () => {
     assert.equal(after.code, EXIT_OK, after.out);
     assert.match(after.out, /OK: the lockfile's consumed fields match the code/);
 
-    // The code stops reading a field: --check names it.
     writeFileSync(path.join(dir, "app.ts"), CODE.replace("const { wind } = w.current;", "const wind = 0;"));
     const stale = await run(...args, "--check");
     assert.equal(stale.code, EXIT_CONTRACT_BROKEN);

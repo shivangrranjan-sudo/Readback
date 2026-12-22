@@ -1,19 +1,3 @@
-/**
- * Persistence for inferred schema baselines and the drift events found
- * against them.
- *
- * Baseline lifecycle (per monitor, versioned):
- *
- *   learning ──(N healthy samples merged)──▶ active ──(drift accepted / reset)──▶ superseded
- *
- * - While learning, each healthy response's schema is merged in. No drift is
- *   reported yet.
- * - Once active, the baseline is frozen. Differences are recorded as
- *   schema_drifts rows, deduplicated by (baseline, fingerprint).
- * - Accepting a drift creates a NEW active baseline version (old ∪ observed)
- *   and supersedes the old one, so history shows exactly when and why the
- *   expected contract changed.
- */
 import type { Queryable } from "../db/database.ts";
 import type { AppContext } from "../context.ts";
 import {
@@ -80,7 +64,6 @@ export async function listBaselines(db: Queryable, monitorId: number): Promise<B
   return r.rows.map(mapBaseline);
 }
 
-/** Feed a healthy observation into a learning baseline (creating one if needed). */
 export async function learnFromObservation(
   tx: Queryable,
   monitorId: number,
@@ -173,7 +156,6 @@ const mapDrift = (r: DriftRow): SchemaDrift => ({
   acceptedAt: r.accepted_at,
 });
 
-/** Record (or bump) a drift event. Identical change sets against the same baseline share one row. */
 export async function recordDrift(
   tx: Queryable,
   args: { monitorId: number; baselineId: number; checkId: number; changes: SchemaChange[]; observed: SchemaNode },
@@ -214,10 +196,6 @@ export async function getDrift(db: Queryable, id: number): Promise<SchemaDrift> 
   return mapDrift(r.rows[0]);
 }
 
-/**
- * Accept a drift as the new expected contract: merge the observed schema into
- * the baseline and publish it as a new active version.
- */
 export async function acceptDrift(ctx: AppContext, driftId: number): Promise<{ drift: SchemaDrift; baseline: Baseline }> {
   return ctx.db.transaction(async (tx) => {
     const d = await tx.query<DriftRow>("SELECT * FROM schema_drifts WHERE id = $1 FOR UPDATE", [driftId]);
@@ -225,7 +203,7 @@ export async function acceptDrift(ctx: AppContext, driftId: number): Promise<{ d
     const drift = mapDrift(d.rows[0]);
     if (drift.status !== "open") throw conflict(`Drift is already ${drift.status}`);
 
-    // Lock the monitor row to serialise with concurrent checks for this monitor.
+    // Serialise with concurrent checks on this monitor.
     await tx.query("SELECT id FROM monitors WHERE id = $1 FOR UPDATE", [drift.monitorId]);
     const current = await getCurrentBaseline(tx, drift.monitorId);
     if (!current || current.id !== drift.baselineId) {
@@ -233,9 +211,6 @@ export async function acceptDrift(ctx: AppContext, driftId: number): Promise<{ d
     }
 
     await tx.query("UPDATE schema_baselines SET status = 'superseded', superseded_at = now() WHERE id = $1", [current.id]);
-    // Merging unions types and intersects "required", so an accepted removal
-    // makes that property optional and an accepted type change widens the
-    // type — the new baseline tolerates both old and new shapes.
     const merged = mergeSchemas(current.schema ?? drift.observedSchema, drift.observedSchema);
     const version = await nextVersion(tx, drift.monitorId);
     const b = await tx.query<BaselineRow>(
@@ -244,7 +219,6 @@ export async function acceptDrift(ctx: AppContext, driftId: number): Promise<{ d
       [drift.monitorId, version, JSON.stringify(merged), current.sampleCount + 1, drift.id],
     );
     await tx.query("UPDATE schema_drifts SET status = 'accepted', accepted_at = now() WHERE id = $1", [drift.id]);
-    // Other open drifts against the old baseline are now moot.
     await tx.query(
       "UPDATE schema_drifts SET status = 'superseded' WHERE baseline_id = $1 AND status = 'open' AND id <> $2",
       [current.id, drift.id],
@@ -254,7 +228,6 @@ export async function acceptDrift(ctx: AppContext, driftId: number): Promise<{ d
   });
 }
 
-/** Discard the current baseline and start learning again from the next healthy responses. */
 export async function resetBaseline(ctx: AppContext, monitorId: number): Promise<void> {
   await ctx.db.transaction(async (tx) => {
     const m = await tx.query("SELECT id FROM monitors WHERE id = $1 FOR UPDATE", [monitorId]);

@@ -1,15 +1,4 @@
-/**
- * Transactional outbox for incident notifications.
- *
- * Notifications are written in the SAME transaction that opens/resolves the
- * incident. So either both the state change and "we owe someone an alert" are
- * committed, or neither is: no lost alerts if the process crashes right after
- * committing, and no alerts for state changes that rolled back. Delivery
- * happens later in the dispatcher, with retries.
- *
- * The UNIQUE (channel_id, incident_id, event) constraint means each incident
- * transition can produce at most one notification per channel.
- */
+// Written in the same transaction as the incident change, delivered later by the dispatcher.
 import type { Queryable } from "../db/database.ts";
 import { redactString } from "../lib/logger.ts";
 
@@ -41,7 +30,7 @@ export async function enqueueIncidentNotifications(
       openedAt: incident.openedAt,
       resolvedAt: incident.resolvedAt,
     },
-    // Query strings can carry API keys; never forward them in alerts.
+    // query strings can carry API keys
     monitor: { id: monitor.id, name: monitor.name, url: redactString(monitor.url) },
     check: {
       id: check.id,
@@ -50,7 +39,6 @@ export async function enqueueIncidentNotifications(
       errorMessage: check.errorMessage,
       httpStatus: check.httpStatus,
       latencyMs: check.latencyMs,
-      // "Is it me or them?": a verdict and one sentence, never response content.
       diagnosis: check.diagnosis ?? null,
     },
   };

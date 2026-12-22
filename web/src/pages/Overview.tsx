@@ -25,7 +25,6 @@ const readView = (): View => {
 const isFailing = (m: DashboardMonitor) => m.enabled && (m.openIncident !== null || m.lastStatus === "failed");
 const isDegraded = (m: DashboardMonitor) => m.enabled && !isFailing(m) && m.lastStatus === "degraded";
 
-/** The state that matters most about a monitor right now. */
 function stateOf(m: DashboardMonitor): "failed" | "degraded" | "passed" | "maintenance" | "paused" | "unknown" {
   if (!m.enabled) return "paused";
   if (m.inMaintenance) return "maintenance";
@@ -35,7 +34,6 @@ function stateOf(m: DashboardMonitor): "failed" | "degraded" | "passed" | "maint
   return "unknown";
 }
 
-/** 88 -> "88%", 99.5 -> "99.5%": no trailing zeros. */
 const pct = (v: number) => `${Number(v.toFixed(2))}%`;
 const every = (s: number) => (s >= 3600 ? `${Math.round(s / 3600)}h` : s >= 60 ? `${Math.round(s / 60)}m` : `${s}s`);
 
@@ -46,10 +44,6 @@ function median(values: number[]): number | null {
   return s.length % 2 ? s[mid]! : Math.round((s[mid - 1]! + s[mid]!) / 2);
 }
 
-/**
- * The answer to "is everything OK?" as a sentence, not a wall of numbers.
- * Failing monitors are named and linked, because that's where you go next.
- */
 function HealthHeadline({ monitors }: { monitors: DashboardMonitor[] }) {
   const enabled = monitors.filter((m) => m.enabled);
   const failing = enabled.filter(isFailing);
@@ -94,13 +88,8 @@ function HealthHeadline({ monitors }: { monitors: DashboardMonitor[] }) {
   );
 }
 
-/** Coverage below this is worth pointing out next to an uptime figure. */
 const FULLY_WATCHED = 99.5;
 
-/**
- * Shown when no worker has checked in recently: everything else on this page
- * is then a picture of the past, and should say so.
- */
 function NotRunningBanner({ coverage }: { coverage: CoverageReport | null }) {
   const o = coverage?.observer;
   if (!o || o.running) return null;
@@ -140,7 +129,6 @@ function OverviewFacts({ monitors, coverage }: { monitors: DashboardMonitor[]; c
   );
 }
 
-/** Tooltip explaining what uptime is based on when Readback wasn't always running. */
 function watchedNote(m: DashboardMonitor): string | undefined {
   if (!m.enabled || m.coverage24h === null || m.coverage24h >= FULLY_WATCHED) return undefined;
   const missed = m.missedChecks24h > 0 ? ` About ${m.missedChecks24h} scheduled check${m.missedChecks24h === 1 ? "" : "s"} didn't run.` : "";
@@ -261,7 +249,6 @@ export function Overview() {
   const [view, setView] = useState<View>(readView);
   const searchRef = useRef<HTMLInputElement>(null);
 
-  // "/" jumps to the search box (outside text fields), like most developer tools.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
@@ -301,7 +288,6 @@ export function Overview() {
       .toSorted((a, b) => Number(isFailing(b)) - Number(isFailing(a)) || Number(isDegraded(b)) - Number(isDegraded(a)) || a.name.localeCompare(b.name));
   }, [monitors, filter, query]);
 
-  // ---- monitors as code: export to / import from a YAML file
   const fileInput = useRef<HTMLInputElement>(null);
   const [plan, setPlan] = useState<{ document: string; result: ImportResult } | null>(null);
   const [ioError, setIoError] = useState<unknown>(null);
@@ -322,7 +308,7 @@ export function Overview() {
     }
   };
 
-  /** Send the document; a 422 still carries a normal result listing the problems. */
+  // a 422 still carries a normal result
   const sendImport = async (document: string, dryRun: boolean): Promise<ImportResult> => {
     try {
       return await api<ImportResult>("POST", "/api/monitors/import", { document, dryRun });
@@ -333,7 +319,6 @@ export function Overview() {
     }
   };
 
-  // Step 1: a dry run, so the user sees exactly what would change before anything does.
   const pickFile = async (file: File | undefined) => {
     if (fileInput.current) fileInput.current.value = ""; // allow picking the same file again
     if (!file) return;
@@ -347,7 +332,6 @@ export function Overview() {
     }
   };
 
-  // Step 2: apply the same document for real.
   const applyImport = async () => {
     if (!plan) return;
     setBusy(true);

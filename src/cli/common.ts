@@ -1,17 +1,12 @@
-/** Pieces shared by the CLI commands: I/O seam, exit codes, argument helpers. */
 import type { HttpRequestOptions, HttpResponse } from "../monitoring/httpClient.ts";
 
 export interface CliIo {
   out: (line: string) => void;
   err: (line: string) => void;
   readFile: (path: string) => string;
-  /** Needed by commands that write files (lock, types). */
   writeFile?: (path: string, text: string) => void;
-  /** Environment for `${NAME}` references and tokens. */
   env?: Record<string, string | undefined>;
-  /** Override outbound HTTP to monitored APIs (tests). */
   request?: (opts: HttpRequestOptions) => Promise<HttpResponse>;
-  /** Override calls to a Readback server (tests). */
   fetch?: typeof fetch;
 }
 
@@ -19,7 +14,6 @@ export const EXIT_OK = 0;
 export const EXIT_CONTRACT_BROKEN = 1;
 export const EXIT_USAGE = 2;
 
-/** A problem with how the command was invoked or with its input files: exit code 2. */
 export class UsageError extends Error {}
 
 export function parseHeaders(raw: string[]): Record<string, string> {
@@ -52,7 +46,6 @@ export function oneOf<T extends string>(flag: string, value: string | undefined,
   return value as T;
 }
 
-/** A JSON request body gets a JSON content type unless one was given. */
 export function withBodyContentType(headers: Record<string, string>, body: string | null | undefined): Record<string, string> {
   if (body == null || headers["content-type"]) return headers;
   try {

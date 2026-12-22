@@ -1,16 +1,3 @@
-/**
- * Delivers queued notifications (see outbox.ts) to webhook endpoints.
- *
- * - Claims due rows with FOR UPDATE SKIP LOCKED plus a short lease, so several
- *   dispatcher instances can run without double-sending.
- * - Signs each payload with HMAC-SHA256 so receivers can verify authenticity
- *   (Stripe-style: `t=<unix ts>,v1=<hex hmac of "<ts>.<body>">`).
- * - Sends a stable delivery id header so receivers can de-duplicate the rare
- *   duplicate caused by a crash between "sent" and "recorded as sent".
- * - Retries with exponential backoff + jitter, records every attempt, and
- *   gives up after MAX_ATTEMPTS (status "failed").
- * - Webhook URLs go through the same SSRF-safe HTTP client as monitor checks.
- */
 import { createHmac } from "node:crypto";
 import type { AppContext } from "../context.ts";
 import { redactString } from "../lib/logger.ts";
@@ -30,7 +17,6 @@ export function signPayload(secret: string, timestamp: number, body: string): st
   return `t=${timestamp},v1=${mac}`;
 }
 
-/** "Equal jitter": half the exponential delay is fixed, half is random. */
 export function retryDelaySeconds(attempt: number, random: () => number = Math.random): number {
   const exp = Math.min(MAX_DELAY_S, BASE_DELAY_S * 2 ** (attempt - 1));
   return Math.round(exp / 2 + random() * (exp / 2));
@@ -46,7 +32,6 @@ interface ClaimedRow {
   secret_encrypted: string;
 }
 
-/** Deliver up to `batchSize` due notifications. Returns how many were attempted. */
 export async function dispatchDueNotifications(ctx: AppContext, batchSize = 10): Promise<number> {
   const claimed = await ctx.db.query<ClaimedRow>(
     `WITH due AS (

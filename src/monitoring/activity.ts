@@ -1,20 +1,3 @@
-/**
- * The "Recent activity" feed on the Monitors page: one time-ordered list of
- * the things an operator cares about, gathered from the tables that already
- * record them. Nothing new is stored; this is a read-only view.
- *
- *   incident.opened / incident.resolved / incident.category_changed
- *   drift.detected          a new schema change was first seen
- *   alert.delivered / alert.failed
- *   maintenance.started     a window that has begun (past or ongoing)
- *   monitor.created
- *   observer.gap            Readback itself wasn't running for a while
- *   deprecation.announced   an API announced a deprecation or shutdown date (headers)
- *   value_drift.detected    a field started (or stopped) arriving null or empty
- *
- * Like the rest of the API it returns names and our own titles, never
- * response bodies or credentials.
- */
 import type { Queryable } from "../db/database.ts";
 
 export type ActivityType =
@@ -33,14 +16,11 @@ export type ActivityType =
 export interface ActivityItem {
   type: ActivityType;
   at: Date;
-  /** Null for maintenance windows that cover all monitors. */
   monitorId: number | null;
   monitorName: string | null;
   incidentId: number | null;
   driftId: number | null;
-  /** Incident title, drift summary, channel name or maintenance reason, depending on type. */
   title: string | null;
-  /** New category (category_changed), number of changes (drift), event name (alerts) or gap length in seconds. */
   detail: string | null;
 }
 

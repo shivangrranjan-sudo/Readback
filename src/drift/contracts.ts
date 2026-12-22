@@ -1,11 +1,3 @@
-/**
- * What a contract lockfile needs from this server: for every monitor, how it
- * calls the API and the response shape it has learned (the active baseline).
- *
- * Used by `readback lock pull`, so a project can start its lockfile from
- * days of real observations instead of a handful of fresh samples.
- * Secrets are never included: auth and setup steps are described, not returned.
- */
 import type { AppContext } from "../context.ts";
 import type { SchemaNode } from "../contract/schemaInference.ts";
 import { decryptSetupStep, listMonitors } from "../monitors/monitorService.ts";
@@ -16,17 +8,10 @@ export interface MonitorContract {
   name: string;
   method: string;
   url: string;
-  /** Non-secret headers only (credential headers can't be stored as plain headers). */
   headers: Record<string, string>;
   requestBody: string | null;
-  /** Which kind of credential the monitor sends, if any (never the value). */
   auth: AuthMeta | null;
-  /** A login step runs before the request. */
   hasSetupStep: boolean;
-  /**
-   * The login step without its secrets: whether it sends a body, and the
-   * names (never values) of the credential headers it adds.
-   */
   setupStep: {
     url: string;
     method: string;
@@ -70,7 +55,7 @@ export async function listContracts(ctx: AppContext): Promise<MonitorContract[]>
   });
 }
 
-/** Decrypt only to learn the login step's shape; the values are dropped here. */
+// Decrypted only to read the login step's shape; values are dropped.
 function describeSetup(ctx: AppContext, m: Parameters<typeof decryptSetupStep>[1]): MonitorContract["setupStep"] {
   if (!m.setupStep) return null;
   let runtime;

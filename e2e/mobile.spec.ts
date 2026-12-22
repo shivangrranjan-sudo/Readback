@@ -1,5 +1,4 @@
 /// <reference lib="dom" />
-/** Phone width: nothing scrolls sideways, and the key pages stay usable. */
 import { expect, signIn, test } from "./fixtures.ts";
 
 test("monitors and a monitor page fit a phone screen", async ({ page }) => {

@@ -1,23 +1,10 @@
-/**
- * Scripted end-to-end demo against a running Readback + demo API.
- *
- *   npm run demo-api        (terminal 1)
- *   npm run dev             (terminal 2)
- *   npm run demo            (terminal 3)
- *
- * Walks through: healthy → break the API → violation detected → incident
- * opened → alert delivered → restore → incident resolved.
- *
- * Safe to re-run: the webhook channel, spec and monitor are reused if they
- * already exist, so repeated runs don't pile up duplicate channels (which
- * would make every incident alert N times).
- */
+// Needs npm run demo-api and npm run dev running.
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
 const API = process.env.READBACK_URL ?? "http://127.0.0.1:3000";
 const DEMO = process.env.DEMO_API_URL ?? "http://127.0.0.1:4000";
-// URL that Readback uses to reach the demo API (differs inside Docker).
+// differs inside Docker
 const DEMO_FROM_API = process.env.DEMO_API_INTERNAL_URL ?? DEMO;
 const TOKEN = process.env.API_TOKEN;
 if (!TOKEN) {
@@ -60,11 +47,7 @@ function printCheck(check: any, incident: any) {
   if (incident) console.log(`  incident #${incident.id}: ${incident.action}`);
 }
 
-/**
- * A freshly created monitor is due immediately, so the background worker may
- * be running a scheduled check at the same moment. The API correctly answers
- * 409 ("already running") in that case; the demo waits and retries.
- */
+// the worker may already be checking a new monitor (409), so retry
 async function runCheck(monitorId: number): Promise<{ check: any; incident: { id: number; action: string } | null }> {
   for (let attempt = 0; ; attempt++) {
     const res = await fetch(`${API}/api/monitors/${monitorId}/check`, {
@@ -82,7 +65,6 @@ async function runCheck(monitorId: number): Promise<{ check: any; incident: { id
   }
 }
 
-/** Reuse an existing resource if one matches, otherwise create it. */
 async function findOrCreate(
   listPath: string,
   listKey: string,
@@ -97,7 +79,6 @@ async function findOrCreate(
 }
 
 async function main() {
-  // Start from a known state even if a previous run was interrupted.
   await scenario("normal");
   await fetch(`${DEMO}/webhooks`, { method: "DELETE" });
 
@@ -105,8 +86,7 @@ async function main() {
   const hookUrl = `${DEMO_FROM_API}/webhooks`;
   const ch = await findOrCreate("/api/notification-channels", "channels", (x) => x.url === hookUrl, { name: "Demo receiver", url: hookUrl }, "channel");
   console.log(`  channel #${ch.item.id} → ${ch.item.url}${ch.created ? "" : " (reused)"}`);
-  // Older versions of this script created a new channel per run; remove those
-  // duplicates of our own demo channel so each incident alerts exactly once.
+  // clean up duplicate channels left by older runs
   const { channels } = await api<{ channels: any[] }>("GET", "/api/notification-channels");
   for (const dup of channels.filter((x) => x.url === hookUrl && x.name === "Demo receiver" && x.id !== ch.item.id)) {
     await api("DELETE", `/api/notification-channels/${dup.id}`);
@@ -153,7 +133,7 @@ async function main() {
   await runCheck(monitorId);
 
   say("Webhooks received by the demo API");
-  // The worker delivers outbox notifications asynchronously; wait for this incident's two events.
+  // outbox delivery is async
   const incidentId = broken.incident?.id;
   let mine: any[] = [];
   for (let i = 0; i < 40; i++) {

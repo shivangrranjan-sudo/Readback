@@ -8,10 +8,6 @@ export function Severity({ s }: { s: SpecChange["severity"] }) {
   return <span className={`sev ${s}`}>{SEV_ICON[s]} {s}</span>;
 }
 
-/**
- * Compare two OpenAPI versions (or a not-yet-uploaded candidate) and show
- * which monitors the change would break, with a migration action.
- */
 export function SpecCompare({ specs, onMigrated }: { specs: Spec[]; onMigrated: () => void }) {
   const [fromId, setFromId] = useState<string>("");
   const [toId, setToId] = useState<string>("");

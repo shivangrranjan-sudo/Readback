@@ -1,19 +1,3 @@
-/**
- * OpenAPI 3.0.x / 3.1.x response validation.
- *
- * Responsibilities:
- *  - parse a spec (JSON or YAML) and reject anything we can't handle safely
- *    (unsupported versions, external $refs — resolving those would mean
- *    fetching arbitrary URLs, which is an SSRF vector);
- *  - list operations so users can pick which one a monitor targets;
- *  - validate a live response's status, content type, headers and JSON body
- *    against the selected operation.
- *
- * JSON Schema validation itself is delegated to ajv. OpenAPI 3.0 schemas are a
- * dialect of draft-04/05 with extras (`nullable`, boolean `exclusiveMinimum`),
- * so we normalise them before handing them to ajv. 3.1 schemas are plain JSON
- * Schema 2020-12 and use ajv's 2020 build.
- */
 import { createHash } from "node:crypto";
 import { Ajv, type ErrorObject, type ValidateFunction } from "ajv";
 import { Ajv2020 } from "ajv/dist/2020.js";
@@ -29,7 +13,7 @@ type AnyObject = Record<string, unknown>;
 export class SpecError extends Error {}
 
 export interface OperationSummary {
-  method: string; // upper-case
+  method: string;
   path: string;
   operationId: string | null;
   summary: string | null;
@@ -47,25 +31,19 @@ export interface ParsedSpec {
 
 export interface ContractIssue {
   kind: "status" | "content_type" | "header" | "body";
-  /** JSON location for body issues ("$.user.name"). */
   path: string | null;
   message: string;
   keyword?: string;
-  /** "info" issues are reported but don't fail the check (outside the consumer contract). */
   severity?: "error" | "info";
 }
 
 export interface ResponseToValidate {
   status: number;
   headers: Record<string, string>;
-  /** Media type without parameters, lower-cased (e.g. "application/json"). */
   mediaType: string | null;
-  /** Parsed JSON body; undefined when the body is empty or not JSON. */
   body: unknown;
   hasBody: boolean;
 }
-
-// ---------------------------------------------------------------- parsing
 
 export function parseOpenApiDocument(input: string | AnyObject): ParsedSpec {
   let doc: unknown;
@@ -142,13 +120,10 @@ export function findOperation(doc: AnyObject, method: string, path: string): Any
   return isPlainObject(op) ? op : null;
 }
 
-// ------------------------------------------------------------- normalising
-
 function decodePointer(ref: string): string[] {
   return ref.slice(2).split("/").map((s) => decodeURIComponent(s).replace(/~1/g, "/").replace(/~0/g, "~"));
 }
 
-/** Resolve a local $ref (following chains) for non-schema objects such as responses. */
 export function deref(doc: AnyObject, node: unknown): unknown {
   let current = node;
   for (let i = 0; i < 20 && isPlainObject(current) && typeof current.$ref === "string"; i++) {
@@ -162,10 +137,6 @@ export function deref(doc: AnyObject, node: unknown): unknown {
   return current;
 }
 
-/**
- * Convert OpenAPI 3.0 schema extensions to JSON Schema equivalents, in place.
- * Applied over the whole document; non-schema objects never carry these keys.
- */
 function normalise30(node: unknown, depth = 0): void {
   if (depth > 200) return;
   if (Array.isArray(node)) {
@@ -175,7 +146,7 @@ function normalise30(node: unknown, depth = 0): void {
   if (!isPlainObject(node)) return;
   for (const v of Object.values(node)) normalise30(v, depth + 1);
 
-  // exclusiveMinimum: true + minimum: 5  ->  exclusiveMinimum: 5
+  // exclusiveMinimum: true + minimum: 5 -> exclusiveMinimum: 5
   for (const [flag, bound] of [["exclusiveMinimum", "minimum"], ["exclusiveMaximum", "maximum"]] as const) {
     if (typeof node[flag] === "boolean") {
       if (node[flag] === true && typeof node[bound] === "number") {
@@ -202,7 +173,6 @@ function normalise30(node: unknown, depth = 0): void {
   }
 }
 
-/** writeOnly properties never appear in responses, so they can't be required there. */
 function dropWriteOnlyRequired(node: unknown, depth = 0): void {
   if (depth > 200) return;
   if (Array.isArray(node)) return node.forEach((n) => dropWriteOnlyRequired(n, depth + 1));
@@ -224,15 +194,12 @@ function rewriteRefs(node: unknown, base: string): unknown {
   return out;
 }
 
-// --------------------------------------------------------------- validation
-
 const SPEC_ID = "urn:readback:openapi";
 
 function createAjv(openapiVersion: string): Ajv {
   const opts = { strict: false, allErrors: true, validateSchema: false, logger: false as const };
   const ajv: Ajv = openapiVersion.startsWith("3.1") ? (new Ajv2020(opts) as unknown as Ajv) : new Ajv(opts);
   addFormats(ajv);
-  // OpenAPI-specific formats.
   ajv.addFormat("int32", { type: "number", validate: (n: number) => Number.isInteger(n) && n >= -(2 ** 31) && n < 2 ** 31 });
   ajv.addFormat("int64", { type: "number", validate: (n: number) => Number.isInteger(n) });
   ajv.addFormat("float", { type: "number", validate: () => true });
@@ -300,7 +267,6 @@ function formatAjvError(e: ErrorObject, body: unknown): ContractIssue {
 
 const MAX_ISSUES = 50;
 
-/** Validates responses for one operation of one spec. Compiled schemas are cached per (status, media type). */
 export class OperationValidator {
   private readonly ajv: Ajv;
   private readonly doc: AnyObject;
@@ -344,7 +310,6 @@ export class OperationValidator {
     }
     const { key, response } = selected;
 
-    // Headers
     const headers = deref(this.doc, response.headers);
     if (isPlainObject(headers)) {
       for (const [name, rawHeader] of Object.entries(headers)) {
@@ -366,7 +331,6 @@ export class OperationValidator {
       }
     }
 
-    // Content
     const content = response.content;
     if (!isPlainObject(content) || Object.keys(content).length === 0) return issues;
     if (!res.hasBody) {
@@ -420,7 +384,6 @@ export class OperationValidator {
   }
 }
 
-/** Small bounded cache: compiling schemas is the expensive part of validation. */
 const validatorCache = new Map<string, OperationValidator>();
 const CACHE_LIMIT = 200;
 
@@ -439,11 +402,6 @@ export function getOperationValidator(
   return v;
 }
 
-/**
- * A copy of the document with OpenAPI 3.0 schema quirks converted to plain
- * JSON Schema (nullable → type arrays, etc.), so 3.0 and 3.1 documents can be
- * compared on equal terms.
- */
 export function normalisedDocument(parsed: Pick<ParsedSpec, "document" | "openapiVersion">): AnyObject {
   const doc = structuredClone(parsed.document);
   if (!parsed.openapiVersion.startsWith("3.1")) normalise30(doc);

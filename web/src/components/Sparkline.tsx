@@ -1,8 +1,3 @@
-/**
- * A tiny latency trend line for monitor cards. Gaps (checks with no
- * response) break the line instead of being drawn as zero, which would look
- * like a sudden speed-up.
- */
 export function Sparkline({ values, height = 30, compact = false }: { values: (number | null)[]; height?: number; compact?: boolean }) {
   const numbers = values.filter((v): v is number => v !== null);
   if (numbers.length < 2) {
@@ -18,7 +13,6 @@ export function Sparkline({ values, height = 30, compact = false }: { values: (n
   const x = (i: number) => (values.length === 1 ? W / 2 : (i / (values.length - 1)) * W);
   const y = (v: number) => pad + (1 - (v - min) / span) * (height - pad * 2);
 
-  // Split into continuous segments at null values.
   const segments: string[] = [];
   let current: string[] = [];
   values.forEach((v, i) => {

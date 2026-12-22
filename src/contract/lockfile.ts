@@ -1,22 +1,3 @@
-/**
- * The contract lockfile: `readback.lock.json`, committed next to the code
- * that calls third-party APIs.
- *
- * It records, for each API the project depends on, how to call it and the
- * response *shape* it was observed to return (the same structural schema the
- * monitor learns, so no response values are stored). CI re-calls each API and
- * fails the build when the live shape no longer matches, the way a package
- * lockfile pins dependency versions. Types are generated from it, so code is
- * written against shapes that CI keeps checking.
- *
- * Because the file is committed, it must never contain credentials. Header
- * values and the URL may reference environment variables as `${NAME}`;
- * credential-looking headers and query parameters MUST use a reference, and a
- * file that breaks that rule is rejected on read as well as on write.
- *
- * Output is deterministic (sorted keys, no timestamps), so an unchanged API
- * produces a byte-identical file and a changed one produces a readable diff.
- */
 import { z } from "zod";
 import { isSensitiveHeaderName } from "../monitoring/httpClient.ts";
 import { parsePath } from "./path.ts";
@@ -26,37 +7,23 @@ export const LOCKFILE_VERSION = 1;
 export const DEFAULT_LOCKFILE = "readback.lock.json";
 
 export interface LockEntry {
-  /** Human name; the entry's key and generated type name derive from it. */
   name: string;
   method: string;
-  /** May contain `${ENV}` references. */
   url: string;
-  /** Values may contain `${ENV}` references; credentials must. */
   headers?: Record<string, string>;
   body?: string;
-  /** Accepted status codes; absent means any 2xx. */
   expectStatus?: number[];
-  /** Paths whose subtree changes are ignored (e.g. volatile maps). */
   ignorePaths?: string[];
-  /** The fields this project actually reads; changes elsewhere don't fail CI. */
   consumedPaths?: string[];
-  /** A request made first (typically a login) whose response supplies headers, e.g. a token. */
   setup?: LockSetup;
-  /** How many responses the schema was learned from. */
   samples: number;
   schema: SchemaNode;
 }
 
-/** Where a value from the setup response goes: `toHeader: prefix + value`. */
 export type LockExtraction =
   | { from: "body"; path: string; toHeader: string; prefix?: string }
   | { from: "header"; name: string; toHeader: string; prefix?: string };
 
-/**
- * A login-style request run before each call. Same rules as the entry itself:
- * `${ENV}` references allowed everywhere, and required for credentials,
- * including passwords in its body.
- */
 export interface LockSetup {
   method: string;
   url: string;
@@ -72,14 +39,10 @@ export interface Lockfile {
 
 export class LockfileError extends Error {}
 
-/** Lockfile keys: lowercase words joined by single hyphens. */
 export const KEY_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
 export const emptyLockfile = (): Lockfile => ({ lockfileVersion: LOCKFILE_VERSION, apis: {} });
 
-// ---- names ---------------------------------------------------------------
-
-/** "GitHub REST API" -> "github-rest-api". Stable, file- and diff-friendly. */
 export function slugify(name: string): string {
   const slug = name
     .normalize("NFKD")
@@ -90,19 +53,14 @@ export function slugify(name: string): string {
   return slug || "api";
 }
 
-/** "github-rest-api" -> "GITHUB_REST_API", for suggested environment variable names. */
 export const envPrefixOf = (key: string) => key.replace(/-/g, "_").toUpperCase();
-
-// ---- secrets and ${ENV} references ----------------------------------------
 
 const ENV_REF = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
 const hasEnvRef = (s: string) => /\$\{[A-Za-z_][A-Za-z0-9_]*\}/.test(s);
 
-/** Query parameters that carry credentials in common APIs, beyond the header-style names. */
 const SENSITIVE_PARAMS = new Set(["key", "appid", "app_id", "app_key", "access_token", "sig", "client_secret"]);
 export const isSensitiveParamName = (name: string) => SENSITIVE_PARAMS.has(name.toLowerCase()) || isSensitiveHeaderName(name);
 
-/** Query parameters as written in the raw URL (not decoded, so `${X}` stays visible). */
 function rawQueryParams(url: string): { name: string; value: string }[] {
   const q = url.indexOf("?");
   if (q < 0) return [];
@@ -125,11 +83,6 @@ function decodeURIComponentSafe(s: string): string {
   }
 }
 
-/**
- * Credential-looking fields in a request body: JSON keys (at any depth) or
- * form fields named like `password`, `client_secret` or `api_key` whose
- * value is written out instead of being a `${ENV}` reference.
- */
 function bodySecrets(body: string | undefined): string[] {
   if (!body || hasEnvRef(body) && !/[{[]/.test(body.replace(ENV_REF, ""))) return [];
   const found: string[] = [];
@@ -146,7 +99,7 @@ function bodySecrets(body: string | undefined): string[] {
     walk(JSON.parse(body), "$");
     return found;
   } catch {
-    // Not JSON: maybe a form body (name=value&name=value).
+    // Not JSON, try form encoding.
   }
   if (/^[^=&\s]+=[^&]*(&[^=&\s]+=[^&]*)*$/.test(body)) {
     for (const pair of body.split("&")) {
@@ -178,16 +131,10 @@ function requestSecrets(req: { url: string; headers?: Record<string, string>; bo
   return problems;
 }
 
-/** Every place where this entry would commit a credential in plain text. */
 export function literalSecrets(entry: Pick<LockEntry, "url" | "headers" | "body" | "setup">): string[] {
   return [...requestSecrets(entry, ""), ...(entry.setup ? requestSecrets(entry.setup, "login step ") : [])];
 }
 
-/**
- * Replace credential-looking query values with `${PREFIX_PARAM}` references.
- * Used when importing monitors from a server, where the URL may carry a key.
- * Returns the rewritten URL and the variables the user now has to set.
- */
 export function placeholderSecretParams(url: string, prefix: string): { url: string; vars: string[] } {
   const vars: string[] = [];
   const q = url.indexOf("?");
@@ -210,7 +157,6 @@ export function placeholderSecretParams(url: string, prefix: string): { url: str
   return { url: `${url.slice(0, q + 1)}${rewritten}${hashAt < 0 ? "" : url.slice(hashAt)}`, vars };
 }
 
-/** Names of the environment variables an entry references. */
 export function envVarsOf(entry: Pick<LockEntry, "url" | "headers" | "body" | "setup">): string[] {
   const names = new Set<string>();
   const s0 = entry.setup;
@@ -222,7 +168,6 @@ export function envVarsOf(entry: Pick<LockEntry, "url" | "headers" | "body" | "s
   return [...names].sort();
 }
 
-/** Substitute `${NAME}` references; every referenced variable must be set. */
 export function resolveEnv(text: string, env: Record<string, string | undefined>): string {
   return text.replace(ENV_REF, (_, name: string) => {
     const v = env[name];
@@ -230,8 +175,6 @@ export function resolveEnv(text: string, env: Record<string, string | undefined>
     return v;
   });
 }
-
-// ---- validation ----------------------------------------------------------
 
 const JSON_TYPES = ["string", "number", "boolean", "object", "array", "null"] as const;
 
@@ -347,9 +290,6 @@ export function parseLockfile(text: string, file = DEFAULT_LOCKFILE): Lockfile {
   return lock;
 }
 
-// ---- deterministic output --------------------------------------------------
-
-/** Sort everything order-insensitive so equal schemas serialise identically. */
 export function canonicalSchema(node: SchemaNode): SchemaNode {
   const out: SchemaNode = { types: [...new Set(node.types)].sort() };
   if (node.required) out.required = [...new Set(node.required)].sort();
@@ -361,7 +301,6 @@ export function canonicalSchema(node: SchemaNode): SchemaNode {
   return out;
 }
 
-/** Fixed key order, with empty optionals left out so the file stays small. */
 function canonicalEntry(e: LockEntry): LockEntry {
   const headers = Object.entries(e.headers ?? {}).sort(([a], [b]) => a.localeCompare(b));
   return {
@@ -386,7 +325,6 @@ function canonicalSetup(s: LockSetup): LockSetup {
     url: s.url,
     ...(headers.length > 0 ? { headers: Object.fromEntries(headers) } : {}),
     ...(s.body !== undefined ? { body: s.body } : {}),
-    // Order matters only for readability; keep the author's order.
     extract: s.extract.map((e) =>
       e.from === "body"
         ? { from: "body" as const, path: e.path, toHeader: e.toHeader, ...(e.prefix ? { prefix: e.prefix } : {}) }
@@ -395,16 +333,11 @@ function canonicalSetup(s: LockSetup): LockSetup {
   };
 }
 
-/**
- * Pretty JSON, but arrays of scalars stay on one line ("types": ["string"]),
- * which roughly thirds the line count of a schema and keeps diffs readable.
- */
 function stringifyCompact(value: unknown, indent = ""): string {
   if (Array.isArray(value)) {
     if (value.length === 0) return "[]";
     const inner = indent + "  ";
     if (value.every((v) => v === null || typeof v !== "object")) {
-      // Short lists stay on one line; long ones get a line per item so a diff names the item that changed.
       const line = `[${value.map((v) => JSON.stringify(v)).join(", ")}]`;
       return line.length <= 80 ? line : `[\n${value.map((v) => inner + JSON.stringify(v)).join(",\n")}\n${indent}]`;
     }
@@ -413,7 +346,6 @@ function stringifyCompact(value: unknown, indent = ""): string {
   if (value !== null && typeof value === "object") {
     const entries = Object.entries(value).filter(([, v]) => v !== undefined);
     if (entries.length === 0) return "{}";
-    // A leaf such as { "types": ["string"] } reads best on one line.
     const flat = entries.every(([, v]) => v === null || typeof v !== "object" || (Array.isArray(v) && v.every((x) => x === null || typeof x !== "object")));
     if (flat) {
       const line = `{ ${entries.map(([k, v]) => `${JSON.stringify(k)}: ${stringifyCompact(v)}`).join(", ")} }`;

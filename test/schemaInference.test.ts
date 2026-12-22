@@ -72,7 +72,6 @@ describe("schema diff", () => {
   it("diffs array element structure", () => {
     const b = learn({ items: [{ id: 1, name: "a" }] });
     const changes = diffSchemas(b, inferSchema({ items: [{ id: 1 }, { id: "2", name: "b" }] }));
-    // Elements are merged: id is number|string (changed), name present in one element only.
     assert.ok(kinds(changes).includes("type_changed $.items[*].id"));
   });
 

@@ -1,14 +1,3 @@
-/**
- * Thin database abstraction.
- *
- * Production uses node-postgres (`pg`) against a real PostgreSQL server. The
- * test suite uses PGlite — real Postgres compiled to WASM, running in-process —
- * so tests exercise genuine Postgres semantics (constraints, partial indexes,
- * FOR UPDATE SKIP LOCKED, transactions) without requiring Docker.
- *
- * Both are adapted to this small interface; the rest of the code writes plain
- * parameterised SQL and never sees driver specifics.
- */
 import pg from "pg";
 
 export interface QueryResult<T> {
@@ -18,18 +7,15 @@ export interface QueryResult<T> {
 
 export interface Queryable {
   query<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<QueryResult<T>>;
-  /** Run a script that may contain multiple statements (no parameters). */
   exec(sql: string): Promise<void>;
 }
 
 export interface Database extends Queryable {
-  /** Run `fn` in a transaction; commits on success, rolls back on throw. */
   transaction<T>(fn: (tx: Queryable) => Promise<T>): Promise<T>;
   close(): Promise<void>;
 }
 
-// int8/bigint columns (our ids, counts) arrive as strings by default to avoid
-// precision loss beyond 2^53. Our values never get near that, so parse them.
+// int8 comes back as a string by default; our values are well below 2^53
 pg.types.setTypeParser(pg.types.builtins.INT8, (v) => Number(v));
 
 export function createPgDatabase(
@@ -38,10 +24,7 @@ export function createPgDatabase(
   onIdleError: (err: Error) => void = (err) => console.error("postgres idle client error:", err.message),
 ): Database {
   const pool = new pg.Pool({ connectionString, max: maxConnections });
-  // An idle pooled connection can die at any time (server restart, network
-  // drop). pg reports that as an 'error' event on the pool; with no listener
-  // Node treats it as uncaught and kills the process. The pool discards the
-  // broken client itself, so logging is all that's needed.
+  // without a listener, an idle client dying would crash the process
   pool.on("error", onIdleError);
   return {
     async query<T>(sql: string, params?: unknown[]) {
@@ -78,11 +61,6 @@ export function createPgDatabase(
   };
 }
 
-/**
- * In-process Postgres for tests and zero-setup local development.
- * `dataDir` persists to disk; omit it for a throwaway in-memory database.
- * Development only: PGlite is single-connection and a devDependency.
- */
 export async function createPgliteDatabase(dataDir?: string): Promise<Database> {
   const { PGlite } = await import("@electric-sql/pglite");
   if (dataDir) (await import("node:fs")).mkdirSync(dataDir, { recursive: true });
@@ -92,7 +70,7 @@ export async function createPgliteDatabase(dataDir?: string): Promise<Database> 
   const wrap = (q: PgliteLike): Queryable => ({
     async query<T>(sql: string, params?: unknown[]) {
       const r = await q.query<T>(sql, params);
-      // PGlite reports affectedRows = 0 for SELECT; node-postgres reports the row count. Normalise to pg semantics.
+      // PGlite reports 0 for SELECT, match pg
       return { rows: r.rows, rowCount: Math.max(r.affectedRows ?? 0, r.rows.length) };
     },
     async exec(sql: string) {
@@ -106,10 +84,6 @@ export async function createPgliteDatabase(dataDir?: string): Promise<Database> 
   };
 }
 
-/**
- * DATABASE_URL may be a postgres:// URL, or "pglite:<dir>" / "pglite:memory"
- * for the embedded development database.
- */
 export async function createDatabase(url: string, onIdleError?: (err: Error) => void): Promise<Database> {
   if (url.startsWith("pglite:")) {
     const target = url.slice("pglite:".length);

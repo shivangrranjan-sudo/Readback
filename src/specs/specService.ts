@@ -72,7 +72,6 @@ export async function deleteSpec(ctx: AppContext, id: number): Promise<void> {
   if (r.rowCount === 0) throw notFound("OpenAPI spec");
 }
 
-/** Load (from cache when possible) the validator for a monitor's OpenAPI target. */
 export async function loadValidator(
   db: Queryable,
   target: { specId: number; method: string; path: string },
@@ -90,8 +89,6 @@ export async function loadValidator(
   );
 }
 
-// ------------------------------------------------------------ version diffs
-
 async function loadParsed(db: Queryable, id: number) {
   const r = await db.query<{ document: Record<string, unknown>; openapi_version: string; name: string }>(
     "SELECT document, openapi_version, name FROM openapi_specs WHERE id = $1",
@@ -101,11 +98,6 @@ async function loadParsed(db: Queryable, id: number) {
   return { document: r.rows[0].document, openapiVersion: r.rows[0].openapi_version, name: r.rows[0].name };
 }
 
-/**
- * Compare spec `fromId` with either another stored spec or an uploaded
- * candidate document, and work out which monitors bound to `fromId` would be
- * affected — before the new version is deployed.
- */
 export async function compareSpecs(
   ctx: AppContext,
   fromId: number,
@@ -148,11 +140,6 @@ export async function compareSpecs(
   return { from: { id: fromId, name: from.name }, diff, affectedMonitors };
 }
 
-/**
- * Re-point monitors from one spec version to another. Monitors whose
- * operation no longer exists in the target are skipped (and reported) rather
- * than silently left validating against a contract that no longer applies.
- */
 export async function migrateMonitors(ctx: AppContext, fromId: number, toId: number) {
   const target = await loadParsed(ctx.db, toId);
   return ctx.db.transaction(async (tx) => {

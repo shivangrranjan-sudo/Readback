@@ -16,29 +16,16 @@ import { incidentRoutes, maintenanceRoutes, notificationRoutes, specRoutes } fro
 export interface AppOptions {
   apiToken: string;
   corsOrigin?: string;
-  /** Directory with the built dashboard (web/dist). Served at / when present. */
   staticDir?: string;
-  /** Wrong tokens allowed per address per window before a lockout (default 10 per minute). */
   authFailureLimit?: number;
   authFailureWindowMs?: number;
-  /**
-   * Number of reverse proxies in front of the API. 0 (default) = use the
-   * socket address. Set it only when a proxy you control sets
-   * X-Forwarded-For; otherwise clients could spoof their address.
-   */
+  // Only set this when a proxy you control sets X-Forwarded-For.
   trustProxyHops?: number;
-  /** Serve the unauthenticated, read-only status page data at /public/status. */
   publicStatusPage?: boolean;
-  /** How often the live-update stream looks for changes (default 2000 ms). */
   liveUpdateIntervalMs?: number;
 }
 
-/**
- * The dashboard loads only its own scripts and talks only to its own origin,
- * so even if an attacker managed to inject markup it could not load or call
- * anything external. 'unsafe-inline' is needed for styles only (React sets
- * style attributes); inline scripts stay forbidden.
- */
+// 'unsafe-inline' is for React style attributes only, not scripts.
 const CONTENT_SECURITY_POLICY = [
   "default-src 'self'",
   "script-src 'self'",
@@ -51,7 +38,7 @@ const CONTENT_SECURITY_POLICY = [
   "frame-ancestors 'none'",
 ].join("; ");
 
-/** Constant-time comparison of bearer tokens (hash first so lengths always match). */
+// hash first so the lengths always match
 function tokenMatches(provided: string, expected: string): boolean {
   const a = createHash("sha256").update(provided).digest();
   const b = createHash("sha256").update(expected).digest();
@@ -73,12 +60,12 @@ export function createApp(ctx: AppContext, options: AppOptions): express.Express
     const started = Date.now();
     res.on("finish", () => {
       metrics.httpRequests.inc({ method: req.method, status: `${Math.floor(res.statusCode / 100)}xx` });
-      // A live-update stream stays open for minutes by design; it would distort the latency histogram.
+      // SSE streams stay open for minutes, keep them out of the latency histogram
       if (req.path !== "/api/events") metrics.httpDuration.observe((Date.now() - started) / 1000);
       ctx.logger.info("http request", {
         requestId: id,
         method: req.method,
-        // Paths only — query strings may contain secrets.
+        // paths only, query strings may contain secrets
         path: redactString(req.path),
         status: res.statusCode,
         durationMs: Date.now() - started,
@@ -113,9 +100,6 @@ export function createApp(ctx: AppContext, options: AppOptions): express.Express
     }
   });
 
-  // Everything under /api (and /metrics) requires the API token.
-  // Brute-force brake: an address that keeps presenting wrong tokens is
-  // locked out for the rest of the window (see rateLimit.ts).
   const authFailures = createRateLimiter({
     limit: options.authFailureLimit ?? 10,
     windowMs: options.authFailureWindowMs ?? 60_000,
@@ -130,7 +114,7 @@ export function createApp(ctx: AppContext, options: AppOptions): express.Express
     const header = req.get("authorization") ?? "";
     const match = /^Bearer (.+)$/.exec(header);
     if (!match || !tokenMatches(match[1]!, options.apiToken)) {
-      // A request with no credentials at all is not a guess; only count wrong tokens.
+      // no credentials at all isn't a guess, only count wrong tokens
       if (match && authFailures.hit(client)) ctx.logger.warn("address locked out after repeated invalid API tokens", { client });
       res.setHeader("www-authenticate", 'Bearer realm="readback"');
       return void res.status(401).json({ error: { code: "unauthorized", message: "Missing or invalid API token" } });
@@ -139,7 +123,6 @@ export function createApp(ctx: AppContext, options: AppOptions): express.Express
   };
   app.use("/api", requireToken);
 
-  // Public status page data: opt-in, minimal and cached (see statusPage.ts).
   const statusPage = cached(() => buildStatusPage(ctx.db), 10_000);
   app.get("/public/status", async (_req, res) => {
     if (!options.publicStatusPage) {
@@ -149,12 +132,10 @@ export function createApp(ctx: AppContext, options: AppOptions): express.Express
     res.json(await statusPage());
   });
 
-  // Live updates for the dashboard (Server-Sent Events).
   const events = createEventHub(ctx, { intervalMs: options.liveUpdateIntervalMs });
   app.locals.closeStreams = () => events.close();
   app.get("/api/events", events.handler);
 
-  // Prometheus scrape endpoint (send the API token as a bearer credential).
   app.get("/metrics", requireToken, async (_req, res) => {
     res.type("text/plain; version=0.0.4").send(await renderMetrics(ctx));
   });
@@ -171,7 +152,6 @@ export function createApp(ctx: AppContext, options: AppOptions): express.Express
 
   if (options.staticDir && existsSync(options.staticDir)) {
     app.use(express.static(options.staticDir, { index: "index.html" }));
-    // SPA fallback
     app.get(/^\/(?!api\/).*/, (_req, res) => res.sendFile(path.join(options.staticDir!, "index.html")));
   }
 
@@ -180,8 +160,7 @@ export function createApp(ctx: AppContext, options: AppOptions): express.Express
       return void res.status(err.status).json({ error: { code: err.code, message: err.message, details: err.details } });
     }
     const e = err as { type?: string; status?: number; code?: string };
-    // Constraint violations that slipped past service-level checks (e.g. a
-    // concurrent request) are conflicts, not server errors.
+    // constraint violations that slip past service checks (races) are conflicts
     if (e?.code === "23503" || e?.code === "23505") {
       return void res.status(409).json({ error: { code: "conflict", message: "The request conflicts with existing data" } });
     }

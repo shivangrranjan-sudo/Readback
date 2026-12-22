@@ -26,18 +26,11 @@ function niceMax(v: number): number {
   return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * exp;
 }
 
-/**
- * Latency over time: one series line, a dashed median reference and the
- * anomaly threshold, both labelled directly. Failed/degraded checks are marked
- * with status-colored markers (also distinguished by shape). Hover shows a
- * crosshair + tooltip; a table view is available for exact values.
- */
 export function LatencyChart({ series, medianMs, thresholdMs, onSelect }: Props) {
   const [hover, setHover] = useState<number | null>(null);
   const [showTable, setShowTable] = useState(false);
   const svgRef = useRef<SVGSVGElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
-  // Draw in real pixels (viewBox width = rendered width) so text never scales.
   const [W, setW] = useState(760);
   useEffect(() => {
     const el = wrapRef.current;
@@ -54,7 +47,6 @@ export function LatencyChart({ series, medianMs, thresholdMs, onSelect }: Props)
     const x = (i: number) => M.left + (series.length <= 1 ? iw / 2 : (i / (series.length - 1)) * iw);
     const y = (v: number) => M.top + ih - (v / maxV) * ih;
     const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => f * maxV);
-    // Direct labels for the two reference lines: nudge apart if they would overlap.
     let medianY = medianMs !== null ? y(medianMs) : null;
     let thresholdY = thresholdMs !== null && thresholdMs <= maxV ? y(thresholdMs) : null;
     if (medianY !== null && thresholdY !== null && medianY - thresholdY < LABEL_GAP) {

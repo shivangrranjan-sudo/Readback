@@ -1,12 +1,4 @@
-/**
- * Lightweight secret scanner, used as a pre-commit hook (see .githooks) and in
- * CI alongside gitleaks. Scans staged files (or the files given as arguments)
- * for common credential formats and refuses commits of .env files.
- *
- *   node scripts/check-secrets.ts            # staged files
- *   node scripts/check-secrets.ts --all      # every tracked file
- *   node scripts/check-secrets.ts a.ts b.md  # just these files, as they are on disk
- */
+// Pre-commit secret scanner. Usage: check-secrets.ts [--all | files...]
 import { execFileSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 
@@ -24,7 +16,6 @@ const PATTERNS: [string, RegExp][] = [
 
 const all = process.argv.includes("--all");
 const named = process.argv.slice(2).filter((a) => !a.startsWith("--"));
-// Named files and --all read the working tree; the default reads the staged version (what would be committed).
 const fromDisk = all || named.length > 0;
 const git = (...args: string[]) => execFileSync("git", args, { encoding: "utf8" }).split("\n").filter(Boolean);
 const files = named.length > 0

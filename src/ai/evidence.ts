@@ -1,22 +1,9 @@
-/**
- * Builds the evidence an LLM is allowed to see about an incident.
- *
- * The rule is "structure, never data": failure kinds, HTTP status codes,
- * latencies, JSON *paths*, schema-change kinds and check ids. Never response
- * bodies or values, never headers, never credentials, never URL query
- * strings. Error messages are only passed through for failure kinds whose
- * messages Readback generates without echoing response content; for
- * the others a summary is rebuilt from structured fields.
- *
- * Every element carries the id of the check it came from, so the model can
- * cite it and the grounding validator can verify citations.
- */
+// Structure only: never response bodies, values, headers, credentials or query strings.
 import type { Queryable } from "../db/database.ts";
 import { notFound } from "../lib/errors.ts";
 import { redactString } from "../lib/logger.ts";
 import type { SchemaChange } from "../contract/schemaInference.ts";
 
-/** Failure kinds whose stored error message never contains response content. */
 const SAFE_MESSAGE_KINDS = new Set([
   "timeout", "network_error", "blocked", "redirect_error", "response_too_large", "http_error", "unexpected_content_type", "setup_failed",
 ]);
@@ -39,14 +26,12 @@ export interface IncidentEvidence {
   incident: { id: number; category: string; title: string; status: string; openedAt: string; resolvedAt: string | null; failureCount: number };
   monitor: { method: string; endpoint: string; validatesOpenApi: boolean; driftDetection: boolean; failureThreshold: number };
   timeline: { kind: string; checkId: number | null; at: string; categoryFrom?: string; categoryTo?: string }[];
-  /** The last check before the incident opened (shows what changed), if any. */
   lastHealthyCheck: EvidenceCheck | null;
   checks: EvidenceCheck[];
   latencyBaseline: { medianMs: number; samples: number } | null;
 }
 
 const MAX_CHECKS = 20;
-/** Of those, how many come from the start of the incident; the rest are the most recent. */
 const OPENING_CHECKS = 5;
 
 interface CheckRow {
@@ -63,7 +48,6 @@ interface CheckRow {
   schema_changes: SchemaChange[];
 }
 
-/** Endpoint without query string, credentials or fragment. */
 function safeEndpoint(raw: string): string {
   try {
     const u = new URL(raw);
@@ -136,9 +120,7 @@ export async function buildIncidentEvidence(db: Queryable, incidentId: number): 
     [incidentId],
   );
 
-  // A long incident has far more checks than we can send. The informative
-  // ones are at the two ends: how it started, and what is happening now (or
-  // how it ended). Take the first few and the most recent, without overlap.
+  // keep the start and the end of long incidents, without overlap
   const range = `monitor_id = $1 AND id >= COALESCE($2::bigint, 0) AND ($3::bigint IS NULL OR id <= $3)`;
   const rangeParams = [i.monitor_id, i.first_check_id, i.resolving_check_id];
   const firstChecks = await db.query<CheckRow>(
@@ -190,7 +172,6 @@ export async function buildIncidentEvidence(db: Queryable, incidentId: number): 
   };
 }
 
-/** All check ids the model may legitimately cite. */
 export function citableCheckIds(e: IncidentEvidence): Set<number> {
   const ids = new Set(e.checks.map((c) => c.checkId));
   if (e.lastHealthyCheck) ids.add(e.lastHealthyCheck.checkId);

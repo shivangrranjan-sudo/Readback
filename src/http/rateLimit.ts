@@ -1,25 +1,8 @@
-/**
- * Small in-memory rate limiters (no dependency, no Redis).
- *
- * Two uses:
- *  - failed-authentication lockout: after `limit` wrong tokens from one
- *    address within the window, that address gets 429 until the window
- *    passes. Only FAILURES are counted, so normal use is never throttled,
- *    but a blocked address is refused before its token is even looked at —
- *    otherwise guessing could simply continue.
- *  - a general per-address request ceiling for expensive endpoints.
- *
- * State is per process. With several API replicas each keeps its own count,
- * which only makes the effective limit N times looser — acceptable for a
- * brute-force brake (a 128-bit token is not guessable at any of these rates).
- */
+// In-memory, per process. Only failed auth attempts are counted for the lockout.
 export interface RateLimiter {
-  /** Seconds until the key may try again, or 0 if it is not blocked. */
   blockedFor(key: string): number;
-  /** Record one event. Returns true if the key is now over the limit. */
   hit(key: string): boolean;
   reset(key: string): void;
-  /** Number of tracked keys (for tests). */
   size(): number;
 }
 
@@ -40,8 +23,7 @@ export function createRateLimiter(opts: { limit: number; windowMs: number; maxKe
   const prune = () => {
     const t = now();
     for (const [k, e] of entries) if (e.resetAt <= t) entries.delete(k);
-    // Still full of live entries (a flood from many addresses): drop the
-    // oldest so memory stays bounded. Map iteration is insertion-ordered.
+    // still full: evict the oldest (Map iteration is insertion-ordered)
     for (const k of entries.keys()) {
       if (entries.size < maxKeys) break;
       entries.delete(k);

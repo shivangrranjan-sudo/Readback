@@ -1,23 +1,4 @@
-/**
- * Evaluation harness for AI incident analysis.
- *
- * Seeds real incidents from the controllable demo API (in-process, embedded
- * Postgres), builds the same sanitised evidence production uses, runs the
- * analyzer, and scores every answer against known ground truth:
- *
- *   grounded          no claim was rejected by the grounding validator
- *   citation accuracy share of cited check ids that exist in the evidence
- *   key facts         the expected paths/terms appear in summary + facts
- *   evidence verdict  insufficientEvidence matches the expectation for
- *                     cases where the evidence can't explain the cause
- *
- * Usage:
- *   node --env-file=.env scripts/eval-ai.ts --fake   # validate the harness, no API calls
- *   node --env-file=.env scripts/eval-ai.ts --live   # real model (needs ANTHROPIC_API_KEY; costs money)
- *   [--model <id>]                                   # override the model
- *
- * Results are written to eval-results/ai-<timestamp>.json (git-ignored).
- */
+// Usage: node --env-file=.env scripts/eval-ai.ts --fake | --live [--model <id>]
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
@@ -39,9 +20,8 @@ interface Case {
   name: string;
   scenario: Scenario;
   withSpec: boolean;
-  /** Terms that a correct answer must mention (case-insensitive) in its summary or facts. */
+  /** case-insensitive, matched against summary + facts */
   mustMention: string[];
-  /** When set, insufficientEvidence must equal this. */
   expectInsufficient?: boolean;
 }
 
@@ -63,7 +43,6 @@ if (live === fake) {
   process.exit(2);
 }
 
-/** Deterministic analyzer that "answers" from the evidence, to validate the harness itself. */
 const fakeAnalyzer: IncidentAnalyzer = {
   async analyze(ev: IncidentEvidence) {
     const c = ev.checks[0]!;

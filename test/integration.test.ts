@@ -1,8 +1,3 @@
-/**
- * End-to-end tests over real HTTP: Readback API + PGlite (real Postgres)
- * + the controllable demo API. These follow the same story as the product
- * demo: healthy → break the API → incident + alert → fix → resolved.
- */
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -169,7 +164,7 @@ describe("monitoring lifecycle with assertions, incidents and webhooks", () => {
 
   it("delivers one signed webhook per incident transition", async () => {
     await dispatchDueNotifications(s.ctx);
-    // 2 incidents × (opened + resolved) = 4 notifications, no duplicates.
+    // 2 incidents x (opened + resolved)
     const deliveries = await s.call("GET", "/api/notifications");
     assert.equal(deliveries.body.notifications.length, 4);
     assert.ok(deliveries.body.notifications.every((n: { status: string }) => n.status === "delivered"));

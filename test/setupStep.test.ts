@@ -20,7 +20,6 @@ describe("setup step (login → token → monitored request)", () => {
       assertions: [{ path: "id", operator: "equals", expected: 42 }],
     });
     assert.equal(m.status, 201, JSON.stringify(m.body));
-    // Secrets are never returned.
     assert.ok(!JSON.stringify(m.body).includes("demo-password"));
     assert.equal(m.body.monitor.setupStep.secretsConfigured, true);
     assert.equal(m.body.monitor.setupStep.body, undefined);
@@ -28,7 +27,6 @@ describe("setup step (login → token → monitored request)", () => {
     const r = await s.call("POST", `/api/monitors/${m.body.monitor.id}/check`);
     assert.equal(r.body.check.status, "passed", JSON.stringify(r.body.check));
 
-    // Neither the password nor any issued token is persisted.
     const row = await s.ctx.db.query<Record<string, unknown>>("SELECT * FROM monitors WHERE id = $1", [m.body.monitor.id]);
     assert.ok(!JSON.stringify(row.rows[0]).includes("demo-password"));
     const checks = await s.ctx.db.query("SELECT * FROM checks WHERE monitor_id = $1", [m.body.monitor.id]);

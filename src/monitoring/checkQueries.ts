@@ -33,7 +33,6 @@ export async function listChecks(
   }
   const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
   params.push(limit);
-  // Summary rows plus the (small) assertion/contract issue counts; full detail via getCheck.
   const r = await db.query<{ id: number }>(
     `SELECT ${CHECK_COLUMNS},
             jsonb_array_length(contract_issues) AS "contractIssueCount",
@@ -48,8 +47,6 @@ export async function listChecks(
 }
 
 export async function getCheck(db: Queryable, id: number) {
-  // The neighbouring checks' results tell a one-off blip (fine before and
-  // after) apart from the start or middle of a real problem.
   const r = await db.query(
     `SELECT ${DETAIL_COLUMNS},
             (SELECT p.status FROM checks p WHERE p.monitor_id = c.monitor_id AND p.id < c.id ORDER BY p.id DESC LIMIT 1) AS "previousStatus",
@@ -61,7 +58,6 @@ export async function getCheck(db: Queryable, id: number) {
   return r.rows[0];
 }
 
-/** Latency series plus the current robust baseline, for charts. */
 export async function latencyOverview(db: Queryable, monitorId: number, points = 200) {
   const monitor = await getMonitor(db, monitorId);
   const series = await db.query(
@@ -109,8 +105,6 @@ export async function dashboardSummary(db: Queryable) {
        ) u
       ORDER BY m.id`,
   );
-  // Uptime only counts checks that ran. Coverage says how much of the day
-  // that was: "100% up" over a day Readback watched for 6 hours isn't 100%.
   const to = new Date();
   const from = new Date(to.getTime() - 24 * 3_600_000);
   const gaps = await gapsBetween(db, from, to);
@@ -120,13 +114,6 @@ export async function dashboardSummary(db: Queryable) {
   });
 }
 
-/**
- * Every check across all monitors in a recent window, oldest first, for the
- * fleet timeline on the Monitors page. Seeing all monitors on one time axis
- * shows correlated failures (everything red at 14:02 = a shared dependency)
- * that per-monitor views hide. Capped so a large fleet can't return an
- * unbounded payload; when capped, the newest checks are kept.
- */
 export async function fleetTimeline(db: Queryable, minutes = 60, cap = 5000) {
   const window = Math.min(Math.max(Math.trunc(minutes), 5), 1440);
   const r = await db.query<{ monitorId: number; id: number; status: string; latencyMs: number | null; at: Date; inMaintenance: boolean }>(
@@ -141,7 +128,6 @@ export async function fleetTimeline(db: Queryable, minutes = 60, cap = 5000) {
   );
   const now = new Date();
   const from = new Date(now.getTime() - window * 60_000);
-  // Periods nobody was watching, drawn across every lane.
   const gaps = await gapsBetween(db, from, now);
   return { from, to: now, minutes: window, truncated: r.rows.length === cap, checks: r.rows, gaps };
 }

@@ -1,15 +1,3 @@
-/**
- * Orchestrates a complete check for a monitor:
- *
- *   1. take the monitor's execution lease (prevents overlapping runs)
- *   2. load what the check needs: credentials, OpenAPI validator, schema
- *      baseline, latency history
- *   3. run the check (network I/O happens OUTSIDE any DB transaction, so a
- *      slow endpoint never holds row locks or a pooled connection)
- *   4. in ONE transaction: store the check, update the schema baseline / drift
- *      records, apply incident transitions (+ outbox notifications), update
- *      counters and release the lease
- */
 import type { AppContext } from "../context.ts";
 import type { Queryable } from "../db/database.ts";
 import { getCurrentBaseline, learnFromObservation, recordDrift } from "../drift/baselineService.ts";
@@ -29,25 +17,12 @@ import { detectValueDrift, DEFAULT_VALUE_DRIFT, type ValueStats } from "../contr
 export type CheckTrigger = "manual" | "scheduled";
 
 const LATENCY_WINDOW = 100;
-/** Recent healthy checks used for "how long does each phase usually take". */
 const TIMINGS_WINDOW = 20;
 
-/**
- * How long a check may hold its monitor, as SQL over a monitors row. It must
- * cover the worst case or a second worker could start the same check:
- *   every attempt (max_retries + 1), plus the setup/login request (one more
- *   timeout), plus the backoff sleeps between attempts (at most 4s each),
- *   plus slack for database work. A crashed worker's lease simply expires.
- * `alias` is the table alias including the dot, e.g. "m.".
- */
+// Must cover the worst case or a second worker could start the same check.
 export const leaseSecondsSql = (alias = "") =>
   `(${alias}timeout_ms * (${alias}max_retries + 2)) / 1000.0 + ${alias}max_retries * 4 + 60`;
 
-/**
- * Lease for a manual check. A manual check also counts as the monitor's
- * scheduled run: next_run_at moves one interval ahead, so "Check now" isn't
- * immediately followed by a redundant scheduled check of the same endpoint.
- */
 export async function acquireLease(db: Queryable, monitorId: number): Promise<boolean> {
   const r = await db.query(
     `UPDATE monitors SET lease_expires_at = now() + make_interval(secs => ${leaseSecondsSql()}),
@@ -63,8 +38,6 @@ export async function releaseLease(db: Queryable, monitorId: number): Promise<vo
 }
 
 export async function latencySamples(db: Queryable, monitor: Pick<Monitor, "id" | "latencyBaselineSince">): Promise<number[]> {
-  // Only fully healthy checks feed the baseline; anomalous (degraded) ones are
-  // excluded so a sustained regression doesn't quietly become the new normal.
   const r = await db.query<{ latency_ms: number }>(
     `SELECT latency_ms FROM checks
       WHERE monitor_id = $1 AND status = 'passed' AND NOT in_maintenance
@@ -79,15 +52,9 @@ export interface CheckExecution {
   checkId: number;
   outcome: CheckOutcome;
   transition: TransitionResult;
-  /** Set when the check ran inside a maintenance window (no incident evaluation). */
   maintenanceWindowId: number | null;
 }
 
-/**
- * Run a check now. For manual triggers the lease is acquired here (409 if a
- * check is already running); scheduled triggers arrive with the lease already
- * held by the scheduler's claim query.
- */
 export async function executeMonitorCheck(
   ctx: AppContext,
   monitorId: number,
@@ -95,7 +62,7 @@ export async function executeMonitorCheck(
 ): Promise<CheckExecution> {
   if (trigger === "manual") {
     if (!(await acquireLease(ctx.db, monitorId))) {
-      await getMonitor(ctx.db, monitorId); // 404 if missing
+      await getMonitor(ctx.db, monitorId);
       throw conflict("A check for this monitor is already running");
     }
   }
@@ -166,11 +133,6 @@ async function performCheck(ctx: AppContext, monitor: Monitor): Promise<CheckOut
   return outcome;
 }
 
-/**
- * The "is it me or them?" verdict for a bad check. Runs outside any
- * transaction (the reference-site check is network I/O) and can never fail
- * the check itself: if diagnosing goes wrong, the check is stored without one.
- */
 export async function diagnoseOutcome(
   ctx: AppContext,
   monitor: Pick<Monitor, "id" | "url">,
@@ -202,10 +164,6 @@ export async function diagnoseOutcome(
   }
 }
 
-/**
- * If Readback resumed watching after a gap shortly before `at`, how long ago
- * and how long the gap was (null otherwise). See diagnosis.ts.
- */
 async function recentResume(db: Queryable, at: Date): Promise<{ secondsAgo: number; gapSeconds: number | null } | null> {
   const r = await db.query<{ ended_at: Date; gap_seconds: number }>(
     `SELECT ended_at, extract(epoch FROM ended_at - started_at)::float AS gap_seconds
@@ -218,12 +176,6 @@ async function recentResume(db: Queryable, at: Date): Promise<{ secondsAgo: numb
   return secondsAgo <= RESUME_WARMUP_SECONDS ? { secondsAgo, gapSeconds: g.gap_seconds } : null;
 }
 
-/**
- * Median answer time of the fastest reference site over recent reference
- * checks (needs 5). Each reference check counts once: when several monitors
- * fail together they share one (same checkedAt), and counting it per monitor
- * would let one bad moment outvote everything else.
- */
 async function typicalReferenceMs(db: Queryable): Promise<number | null> {
   const r = await db.query<{ fastest: number }>(
     `SELECT fastest FROM (
@@ -241,7 +193,6 @@ async function typicalReferenceMs(db: Queryable): Promise<number | null> {
   return values.length % 2 ? values[mid]! : (values[mid - 1]! + values[mid]!) / 2;
 }
 
-/** Earlier slow checks of this monitor in the last 7 days whose slowest step was the same as this one's. */
 async function slowStepRecurrences(db: Queryable, monitorId: number, outcome: CheckOutcome, typical: TypicalTimings): Promise<number> {
   const phase = slowestPhase(outcome.timings, typical)?.phase;
   if (!phase) return 0;
@@ -297,13 +248,12 @@ async function persistOutcome(
   trigger: CheckTrigger,
 ): Promise<CheckExecution> {
   return ctx.db.transaction(async (tx) => {
-    // Row lock: serialises with any other writer touching this monitor's
-    // counters, baseline or incidents. Re-read so counters are current.
+    // Row lock serialises writers for this monitor; re-read for current counters.
     let monitor: Monitor;
     try {
       monitor = await getMonitor(tx, monitorAtStart.id, { forUpdate: true });
     } catch {
-      throw notFound("Monitor"); // deleted mid-check
+      throw notFound("Monitor");
     }
 
     const baseline = monitor.driftDetection ? await getCurrentBaseline(tx, monitor.id) : null;
@@ -330,8 +280,6 @@ async function persistOutcome(
     );
     const checkId = inserted.rows[0]!.id;
 
-    // Deprecation/Sunset: keep the latest announcement on the monitor (cleared
-    // when a response no longer carries one) and record each new one once.
     if (outcome.httpStatus !== null) {
       await tx.query("UPDATE monitors SET deprecation = $2::jsonb WHERE id = $1", [monitor.id, outcome.deprecation ? JSON.stringify(outcome.deprecation) : null]);
       if (outcome.deprecation) {
@@ -343,8 +291,6 @@ async function persistOutcome(
       }
     }
 
-    // During planned maintenance the API is expected to misbehave: record the
-    // check, but don't let it touch incidents, streaks, baselines or drift.
     if (maintenance) {
       await tx.query(
         "UPDATE monitors SET last_status = $2, last_checked_at = now(), lease_expires_at = NULL WHERE id = $1",
@@ -353,7 +299,6 @@ async function persistOutcome(
       return { checkId, outcome, transition: { action: { type: "none" as const }, incident: null }, maintenanceWindowId: maintenance.id };
     }
 
-    // Schema baseline: learn from healthy responses until active, then record drift.
     if (monitor.driftDetection && outcome.observedSchema) {
       if (baseline?.status === "active") {
         if (outcome.schemaChanges.length > 0) {
@@ -372,9 +317,6 @@ async function persistOutcome(
 
     if (outcome.valueStats && outcome.status !== "failed") await updateValueDrift(tx, monitor.id, checkId);
 
-    // Opt-in: a failure blamed on our own connection is recorded but doesn't
-    // count towards incidents (it says nothing about the API). The next check
-    // after the connection returns judges the API normally.
     if (ctx.holdLocalFailures && outcome.status !== "passed" && outcome.diagnosis?.verdict === "local") {
       await tx.query("UPDATE monitors SET last_status = $2, last_checked_at = now(), lease_expires_at = NULL WHERE id = $1", [monitor.id, outcome.status]);
       ctx.logger.info("failure held back: likely our own connection", { monitorId: monitor.id, checkId });
@@ -404,11 +346,6 @@ async function persistOutcome(
   });
 }
 
-/**
- * Value drift (valueStats.ts): compare the latest checks' value counts with
- * the ones before; open a finding when a field starts arriving null or empty,
- * and resolve it once that stops. Informational: never fails a check.
- */
 async function updateValueDrift(tx: Queryable, monitorId: number, checkId: number): Promise<void> {
   const r = await tx.query<{ value_stats: ValueStats }>(
     `SELECT value_stats FROM checks

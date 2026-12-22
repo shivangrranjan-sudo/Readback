@@ -1,21 +1,3 @@
-/**
- * Value drift: noticing when a field keeps its shape but changes meaning.
- *
- * Schema drift catches a field that disappears or changes type. It can't see
- * a field that is still there with the same type, but now arrives `null`
- * (where it never did), or a list that is now always empty. To the client,
- * that is often just as broken: "no results" for every user.
- *
- * Readback promises never to store response values, so this works from
- * counts only. For every field path of each response we count how often it
- * appeared, how often it was null, and how often it was empty ("", [] or {}).
- * Those counts are stored per check; findings compare the most recent checks
- * with the ones before them. No value ever leaves this module.
- *
- * Pure functions; the service layer stores and compares.
- */
-
-/** Per path: occurrences, nulls, empties. Path syntax as elsewhere, arrays as [*]. */
 export type ValueStats = Record<string, { n: number; null: number; empty: number }>;
 
 const MAX_PATHS = 300;
@@ -60,15 +42,10 @@ export interface ValueDriftFinding {
 }
 
 export interface ValueDriftOptions {
-  /** Checks that make up "recently" (default 10). */
   recent: number;
-  /** At least this many earlier checks are needed to compare against (default 20). */
   minBaseline: number;
-  /** "Rarely" before: at most this share (default 5%). */
   rareRate: number;
-  /** "Mostly" now: at least this share (default 60%). */
   mostRate: number;
-  /** A finding resolves when the recent share falls to this (default 10%). */
   recoveredRate: number;
 }
 
@@ -86,11 +63,6 @@ function sum(list: ValueStats[], path: string) {
   return { n, null: nul, empty };
 }
 
-/**
- * Compare the newest `recent` checks (index 0 = newest) with the older ones.
- * Returns new findings and the rates per open (path, kind) so the caller can
- * resolve findings that recovered.
- */
 export function detectValueDrift(
   newestFirst: ValueStats[],
   opts: ValueDriftOptions = DEFAULT_VALUE_DRIFT,
@@ -105,7 +77,6 @@ export function detectValueDrift(
   if (recent.length >= opts.recent && before.length >= opts.minBaseline) {
     const paths = new Set(recent.flatMap((s) => Object.keys(s)));
     for (const path of [...paths].sort()) {
-      // Enough evidence on both sides: the field appeared in most checks of each window.
       const seenRecent = recent.filter((s) => s[path]).length;
       const seenBefore = before.filter((s) => s[path]).length;
       if (seenRecent < opts.recent / 2 || seenBefore < opts.minBaseline / 2) continue;
@@ -115,7 +86,7 @@ export function detectValueDrift(
         if (b !== null && a !== null && b <= opts.rareRate && a >= opts.mostRate) findings.push({ path, kind, beforeRate: b, afterRate: a });
       }
     }
-    // Report the outermost change only: if $.items became empty, $.items[*].x vanishing is the same story.
+    // Report the outermost change only.
     const kept = findings.filter((f) => !findings.some((g) => g !== f && g.kind === f.kind && (f.path.startsWith(`${g.path}.`) || f.path.startsWith(`${g.path}[`))));
     findings.length = 0;
     findings.push(...kept);

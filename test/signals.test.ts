@@ -1,7 +1,3 @@
-/**
- * Deprecation/Sunset headers, value drift (counts, never values), and the
- * opt-in hold-back of failures blamed on our own connection.
- */
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { EXIT_CONTRACT_BROKEN, EXIT_OK, runCli } from "../src/cli/run.ts";

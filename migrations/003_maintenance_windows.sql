@@ -1,5 +1,3 @@
--- Planned maintenance: checks keep running and are recorded, but they don't
--- open/resolve incidents, alert, feed baselines or count against uptime.
 CREATE TABLE maintenance_windows (
   id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   monitor_id  bigint REFERENCES monitors(id) ON DELETE CASCADE,  -- NULL = all monitors
@@ -13,5 +11,4 @@ CREATE INDEX maintenance_windows_time_idx ON maintenance_windows (ends_at, start
 
 ALTER TABLE checks ADD COLUMN in_maintenance boolean NOT NULL DEFAULT false;
 
--- Maintenance checks are counted separately so uptime excludes them.
 ALTER TABLE check_rollups ADD COLUMN maintenance integer NOT NULL DEFAULT 0;

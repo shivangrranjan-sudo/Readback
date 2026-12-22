@@ -1,8 +1,3 @@
-/**
- * "Is it me or them?": per-phase request timings, the reference-site
- * connectivity probe, the diagnosis rules, and the verdict end to end
- * (stored on the check and carried into alerts).
- */
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -33,7 +28,6 @@ const input = (over: Partial<DiagnosisInput>): DiagnosisInput => ({
   host: "api.example.com", probe: null, typical: null, ...over,
 });
 
-/** A port nothing listens on: bind, note the port, close. */
 async function closedPort(): Promise<number> {
   const srv = createServer();
   await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
@@ -49,7 +43,6 @@ describe("phase timings", () => {
     assert.equal(phaseTimings(0, { lookup: 5, connect: 9 }, true, true).failedDuring, "tls");
     assert.equal(phaseTimings(0, { lookup: 5, connect: 9, tls: 20 }, true, true).failedDuring, "wait");
     assert.equal(phaseTimings(0, { lookup: 5, connect: 9, tls: 20, firstByte: 60 }, true, true).failedDuring, "download");
-    // No DNS for an IP address, no TLS for plain HTTP.
     assert.equal(phaseTimings(0, {}, false, false).failedDuring, "connect");
     assert.equal(phaseTimings(0, { connect: 3 }, false, false).failedDuring, "wait");
   });
@@ -224,8 +217,7 @@ describe("diagnosis rules", () => {
 
   it("blames the wake-up when a check right after Readback resumed is slow in the network steps", () => {
     const typical = typicalTimings(Array.from({ length: 6 }, () => timings({ dnsMs: 30, connectMs: 40, tlsMs: 60, waitMs: 300 })))!;
-    // The real case: 7 s after a laptop woke from 2.3 hours of sleep, DNS took 1,775 ms;
-    // the reference sites answered, but slowly (1.4-1.7 s).
+    // real case: DNS 1,775 ms right after waking from sleep
     const wake = input({
       status: "degraded", failureKind: "latency_anomaly", typical,
       timings: timings({ dnsMs: 1775, connectMs: 831, tlsMs: 1048, waitMs: 270 }),
@@ -233,16 +225,13 @@ describe("diagnosis rules", () => {
     });
     const d = diagnose(wake)!;
     assert.equal(d.verdict, "local");
-    // One signal (the wake-up): "Probably". With slow reference sites as well, two signals agree: strong.
     assert.match(d.summary, /^Probably your side: this computer's connection was still waking up; looking up the address took 1775 ms \(usually 30 ms\)\. Readback had resumed 7 seconds earlier after 2\.3 hours without monitoring\.$/);
     assert.equal(d.evidence, "moderate");
     const both = diagnose({ ...wake, probe: probe(true, true) })!;
     assert.equal(both.evidence, "strong");
     assert.match(both.summary, /^Your side: /);
 
-    // Their server being slow is still their server, wake-up or not.
     assert.equal(diagnose({ ...wake, timings: timings({ waitMs: 2400 }) })!.verdict, "remote");
-    // Long after resuming, the normal rules apply.
     assert.equal(diagnose({ ...wake, resumed: { secondsAgo: 600, gapSeconds: 8195 } })!.verdict, "unclear");
   });
 
@@ -255,7 +244,6 @@ describe("diagnosis rules", () => {
 
   it("judges the reference sites against their usual speed, not a fixed limit", () => {
     const typical = typicalTimings(Array.from({ length: 6 }, () => timings({ dnsMs: 30, connectMs: 40, tlsMs: 70, waitMs: 280 })))!;
-    // The live case (#295): handshake 261 ms (usually 71), reference sites 677/893 ms; they usually take ~130 ms.
     const refs = (a: number, b: number): ProbeResult => ({ ...probe(true), targets: [
       { host: "ref-a.example", reachable: true, latencyMs: a, error: null },
       { host: "ref-b.example", reachable: true, latencyMs: b, error: null },
@@ -264,22 +252,17 @@ describe("diagnosis rules", () => {
     const ours = diagnose({ ...slowTls, probe: refs(677, 893), probeTypicalMs: 130 })!;
     assert.equal(ours.verdict, "local");
     assert.ok(ours.reasons.some((r) => /usually answer in about 130 ms; this time the fastest took 677 ms/.test(r)));
-    // The same references with no history to compare against: not slow (under 1 s), so it's on the way to them.
     assert.equal(diagnose({ ...slowTls, probe: refs(677, 893) })!.verdict, "remote");
-    // A mild wobble (263 ms vs 130) is not a slow connection.
     assert.equal(diagnose({ ...slowTls, probe: refs(263, 443), probeTypicalMs: 130 })!.verdict, "remote");
   });
 
   it("calls a sluggish connection 'your side' when the slowness is spread over the network steps", () => {
     const typical = typicalTimings(Array.from({ length: 6 }, () => timings({ dnsMs: 34, connectMs: 250, tlsMs: 270, waitMs: 240 })))!;
     const refs = (ms: number): ProbeResult => ({ ...probe(true), targets: [{ host: "ref.example", reachable: true, latencyMs: ms, error: null }] });
-    // The live case (#478): DNS 1164 (usually 34), connect 848 (250), TLS 395 (270); references 330 ms, usually ~140.
     const all = input({ status: "degraded", failureKind: "latency_anomaly", typical, timings: timings({ dnsMs: 1164, connectMs: 848, tlsMs: 395, waitMs: 244 }), probe: refs(330), probeTypicalMs: 142 });
     assert.equal(diagnose(all)!.verdict, "local");
-    // One slow step on one host, references only a little slower: still on the way to them.
     const one = input({ status: "degraded", failureKind: "latency_anomaly", typical, timings: timings({ dnsMs: 34, connectMs: 780, tlsMs: 270, waitMs: 240 }), probe: refs(200), probeTypicalMs: 142 });
     assert.equal(diagnose(one)!.verdict, "remote");
-    // The same spread-out slowness with references at their usual speed: not enough to blame you.
     assert.notEqual(diagnose({ ...all, probe: refs(150) })!.verdict, "local");
   });
 
@@ -309,7 +292,6 @@ describe("diagnosis rules", () => {
     assert.equal(onTheWay.verdict, "remote", "references fine: the delay is in reaching them");
     assert.match(onTheWay.summary, /^Probably their side, on the way to their servers: connecting took 900 ms/);
     assert.equal(onTheWay.evidence, "moderate");
-    // Slow address lookup with a fine connection: their DNS or your resolver; said honestly.
     assert.equal(diagnose(input({ ...netSlow, timings: timings({ dnsMs: 900 }), probe: probe(true) }))!.verdict, "unclear");
     assert.equal(slowestPhase(timings({ connectMs: 900 }), typical)?.phase, "connect");
   });
@@ -403,7 +385,7 @@ describe("diagnosis end to end", () => {
     try {
       s.ctx.httpRequest = respond(120, 15);
       for (let i = 0; i < 22; i++) await s.call("POST", `/api/monitors/${id}/check`);
-      // Five earlier slow checks whose reference sites answered in ~120 ms establish "usual".
+      // establish a ~120 ms baseline for the reference sites
       s.ctx.httpRequest = respond(1500, 1300);
       s.ctx.connectivity = async () => refs(120);
       for (let i = 0; i < 5; i++) {
@@ -412,7 +394,6 @@ describe("diagnosis end to end", () => {
       }
       const last = await s.call("GET", `/api/checks/${(await s.call("GET", `/api/monitors/${id}/checks?limit=1`)).body.checks[0].id}`);
       assert.ok(last.body.check.diagnosis.reasons.some((r: string) => /happened 4 more times/.test(r)), "recurrence noted");
-      // Now the references take 600 ms: 5x their usual speed, so it's our connection.
       s.ctx.connectivity = async () => refs(600);
       const ours = await s.call("POST", `/api/monitors/${id}/check`);
       assert.equal(ours.body.check.diagnosis.verdict, "local");
@@ -436,7 +417,6 @@ describe("diagnosis end to end", () => {
     assert.equal(detail.body.check.previousStatus, "passed");
     assert.equal(detail.body.check.nextStatus, "passed");
     assert.equal(detail.body.check.diagnosis.verdict, "remote");
-    // Passing checks carry timings but no diagnosis.
     const ok = await s.call("GET", `/api/monitors/${m.body.monitor.id}/checks`);
     const passed = await s.call("GET", `/api/checks/${ok.body.checks[0].id}`);
     assert.equal(passed.body.check.diagnosis, null);

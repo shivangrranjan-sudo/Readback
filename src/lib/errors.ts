@@ -1,4 +1,3 @@
-/** An error that maps directly to an HTTP response. */
 export class AppError extends Error {
   readonly status: number;
   readonly code: string;

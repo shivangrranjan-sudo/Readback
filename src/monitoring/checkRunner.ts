@@ -1,22 +1,3 @@
-/**
- * Executes one check for one monitor and classifies the outcome.
- *
- * This module does no database I/O: everything it needs (decrypted auth
- * headers, the OpenAPI validator, the schema baseline, latency history) is
- * passed in, and it returns a plain result object. That keeps the pipeline
- * deterministic and unit-testable; persistence and incident handling live in
- * the service layer.
- *
- * Pipeline (first failing stage determines `failureKind`):
- *   request (with bounded retries) → transport errors
- *   → HTTP status            → http_error
- *   → content type           → unexpected_content_type
- *   → JSON parse             → invalid_json
- *   → OpenAPI validation     → contract_violation
- *   → user assertions        → assertion_failed
- *   → schema drift           → schema_drift
- *   → latency baseline       → latency_anomaly (status "degraded", not "failed")
- */
 import { setTimeout as sleep } from "node:timers/promises";
 import { evaluateAssertions, type Assertion, type AssertionResult } from "../contract/assertions.ts";
 import type { ContractIssue, OperationValidator } from "../contract/openapi.ts";
@@ -60,19 +41,15 @@ export interface CheckTarget {
   assertions: Assertion[];
   driftDetection: boolean;
   schemaIgnorePaths: string[];
-  /** Consumer-driven contract: fields the client reads. Empty = the whole response matters. */
   consumedPaths?: string[];
 }
 
 export interface CheckDependencies {
   policy: SsrfPolicy;
   maxResponseBytes: number;
-  /** Decrypted credential headers. Never logged or persisted. */
   authHeaders?: Record<string, string>;
-  /** Decrypted setup step (e.g. login) to run before the request. */
   setupStep?: SetupStepRuntime | null;
   validator?: OperationValidator | null;
-  /** Only an *active* baseline is used for diffing; learning baselines are not. */
   activeBaseline?: SchemaNode | null;
   latencyBaseline?: LatencyBaseline | null;
   request?: (opts: HttpRequestOptions) => Promise<HttpResponse>;
@@ -94,16 +71,11 @@ export interface CheckOutcome {
   assertionResults: AssertionResult[];
   contractIssues: ContractIssue[];
   schemaChanges: SchemaChange[];
-  /** Structure of the response body (no values). Null if no JSON body. */
   observedSchema: SchemaNode | null;
   latency: LatencyVerdict | null;
-  /** Where the time went in the final attempt (null if no request was made). */
   timings: PhaseTimings | null;
-  /** "Is it me or them?" verdict for bad checks; filled in by the service layer. */
   diagnosis: Diagnosis | null;
-  /** Deprecation/Sunset announced in the response headers (null: none, or no response). */
   deprecation: DeprecationNotice | null;
-  /** Counts per field (present / null / empty), never values; for value drift. */
   valueStats: ValueStats | null;
   startedAt: Date;
   finishedAt: Date;
@@ -117,7 +89,6 @@ function isRetryable(err: unknown, res: HttpResponse | null): boolean {
   return res !== null && RETRYABLE_STATUS.has(res.status);
 }
 
-/** Exponential backoff with "full jitter": a random delay in [0, base·2^attempt]. */
 export function backoffDelay(attempt: number, baseMs: number, capMs: number, random: () => number = Math.random): number {
   return Math.round(random() * Math.min(capMs, baseMs * 2 ** attempt));
 }
@@ -159,7 +130,6 @@ export async function runCheck(target: CheckTarget, deps: CheckDependencies): Pr
     return outcome;
   };
 
-  // ---- 0. Setup step (e.g. login → token). Extracted values become headers.
   let injected: Record<string, string> = {};
   if (deps.setupStep) {
     try {
@@ -175,7 +145,6 @@ export async function runCheck(target: CheckTarget, deps: CheckDependencies): Pr
     }
   }
 
-  // ---- 1. Request, retrying transient failures a bounded number of times.
   let res: HttpResponse | null = null;
   let lastError: unknown = null;
   for (let attempt = 0; attempt <= target.maxRetries; attempt++) {
@@ -219,7 +188,6 @@ export async function runCheck(target: CheckTarget, deps: CheckDependencies): Pr
   outcome.contentType = contentTypeHeader;
   const mediaType = contentTypeHeader ? contentTypeHeader.split(";")[0]!.trim().toLowerCase() : null;
 
-  // ---- 2. HTTP status
   const expected = target.expectedStatusCodes;
   const statusOk = expected && expected.length > 0 ? expected.includes(res.status) : res.status >= 200 && res.status < 300;
   if (!statusOk) {
@@ -227,7 +195,6 @@ export async function runCheck(target: CheckTarget, deps: CheckDependencies): Pr
     return finish("failed", "http_error", `HTTP ${res.status} (expected ${want})`);
   }
 
-  // ---- 3/4. Content type and JSON parsing
   const hasBody = res.body.length > 0 && target.method !== "HEAD";
   let body: unknown = undefined;
   if (hasBody) {
@@ -244,12 +211,10 @@ export async function runCheck(target: CheckTarget, deps: CheckDependencies): Pr
     outcome.valueStats = computeValueStats(body);
   }
 
-  // ---- 5. OpenAPI contract
   if (deps.validator) {
     outcome.contractIssues = deps.validator.validate({ status: res.status, headers: res.headers, mediaType, body, hasBody });
   }
 
-  // ---- 6. User assertions
   outcome.assertionResults = evaluateAssertions(target.assertions, {
     status: res.status,
     headers: res.headers,
@@ -257,13 +222,10 @@ export async function runCheck(target: CheckTarget, deps: CheckDependencies): Pr
     latencyMs: res.latencyMs,
   });
 
-  // ---- 7. Schema drift against the accepted baseline
   if (target.driftDetection && deps.activeBaseline && outcome.observedSchema) {
     outcome.schemaChanges = diffSchemas(deps.activeBaseline, outcome.observedSchema, { ignorePaths: target.schemaIgnorePaths });
   }
 
-  // ---- 7b. Consumer-driven contract: the consumed fields must exist, and
-  // problems elsewhere in the body are informational for this consumer.
   const consumed = (target.consumedPaths ?? []).map((p) => ({ raw: p, segments: parsePath(p) }));
   if (consumed.length > 0) {
     applyConsumerContract(outcome, consumed.map((c) => c.segments));
@@ -295,17 +257,12 @@ export async function runCheck(target: CheckTarget, deps: CheckDependencies): Pr
     return finish("failed", "schema_drift", `Schema drift: ${breaking[0]!.message}${more}`);
   }
 
-  // ---- 8. Latency (only meaningful for otherwise-healthy responses)
   outcome.latency = evaluateLatency(res.latencyMs, deps.latencyBaseline ?? null);
   if (outcome.latency.anomalous) return finish("degraded", "latency_anomaly", `Latency anomaly: ${outcome.latency.reason}`);
 
   return finish("passed", null, null);
 }
 
-/**
- * Downgrade schema changes and body contract issues that don't touch any
- * consumed path. Status, content-type and header issues always count.
- */
 export function applyConsumerContract(outcome: Pick<CheckOutcome, "schemaChanges" | "contractIssues">, consumed: PathSegment[][]): void {
   const relevant = (path: string | null | undefined) => !!path && consumed.some((c) => pathsOverlap(path, c));
   outcome.schemaChanges = outcome.schemaChanges.map((c) =>

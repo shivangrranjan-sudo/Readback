@@ -1,13 +1,3 @@
-/**
- * Command palette (Ctrl/⌘K): jump to any page or monitor, or run an action,
- * without leaving the keyboard.
- *
- * Accessibility: a modal dialog containing a combobox that controls a
- * listbox. Arrow keys move the active option (announced via
- * aria-activedescendant), Enter runs it, Escape closes and focus returns to
- * where it was. Opening scales from the top edge (where it is anchored) and
- * closing reverses the same path; reduced motion makes both a fade.
- */
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Activity,
@@ -37,12 +27,10 @@ interface Command {
   label: string;
   hint?: string;
   icon: ReactNode;
-  /** Extra words that should match (e.g. the URL). */
   keywords?: string;
   run: () => void;
 }
 
-/** Case-insensitive match on words: every typed word must appear somewhere. Earlier matches rank higher. */
 function score(cmd: Command, query: string): number {
   if (!query) return 1;
   const hay = `${cmd.label} ${cmd.keywords ?? ""} ${cmd.group}`.toLowerCase();
@@ -124,12 +112,10 @@ export function CommandPalette({
       // "Check X now" for every monitor is noise until you start typing.
       .filter(({ c, s }) => s > 0 && (q || !c.id.startsWith("check-")));
     const order = { "Go to": 0, Monitors: 1, Actions: 2 } as const;
-    // Groups stay together (one heading each); within a group the best match comes first.
     if (q) scored.sort((a, b) => order[a.c.group] - order[b.c.group] || b.s - a.s);
     return scored.map(({ c }) => c).slice(0, 40);
   }, [commands, query]);
 
-  // Open: remember focus, reset, focus the input. Close: give focus back.
   useEffect(() => {
     if (open) {
       restoreFocus.current = document.activeElement as HTMLElement | null;

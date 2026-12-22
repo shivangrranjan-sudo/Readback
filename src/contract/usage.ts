@@ -1,36 +1,9 @@
-/**
- * "Which fields does my code actually read?", answered from the code itself.
- *
- * A lockfile entry's `consumedPaths` makes CI fail only on changes to fields
- * the project uses. Writing that list by hand is tedious and goes stale. But
- * code that reads an API through the generated types (readback-types.ts)
- * already tells the TypeScript compiler exactly which properties it touches.
- *
- * So we ask the compiler. For every property access in the project's files
- * (`data.current.temperature_2m`, `slides.map((s) => s.title)`,
- * `const { title } = video`, `video["title"]`), it resolves which declaration
- * the property comes from. When that declaration is inside the generated
- * types file, we walk up the generated type from that property to its
- * interface, which gives both the API (the interface name maps to a lockfile
- * key) and the JSON path ($.slideshow.slides[*].title).
- *
- * Only the deepest access is recorded: `data.current.temperature_2m` yields
- * $.current.temperature_2m, not also $.current. When an object is read and
- * then used whole (passed to a function, stored, spread), its path is
- * recorded as is, which marks the whole subtree as used: when the scanner
- * can't be sure, it errs towards "this matters".
- *
- * TypeScript is loaded only when this runs (it is a development dependency
- * of any project that has generated types to scan).
- */
 import type * as TS from "typescript";
 
 const SIMPLE_NAME = /^[A-Za-z_][A-Za-z0-9_-]*$/;
 
 export interface UsageResult {
-  /** Lockfile key -> JSON paths the code reads, sorted. */
   byKey: Map<string, string[]>;
-  /** Source files that were scanned. */
   files: string[];
 }
 
@@ -45,11 +18,6 @@ async function loadTypeScript(): Promise<typeof TS> {
   }
 }
 
-/**
- * Scan `files` (TypeScript sources) for reads of the types in `typesFile`.
- * `typeToKey` maps each generated type name (e.g. "OpenMeteoForecast") to its
- * lockfile key ("open-meteo-forecast").
- */
 export async function scanUsage(files: string[], typesFile: string, typeToKey: Map<string, string>): Promise<UsageResult> {
   const ts = await loadTypeScript();
   const program = ts.createProgram({
@@ -77,7 +45,6 @@ export async function scanUsage(files: string[], typesFile: string, typeToKey: M
     set.add(path);
   };
 
-  /** From a property declared in the generated types, walk up to its interface. */
   const pathOf = (decl: TS.Declaration): { key: string; path: string } | null => {
     if (!ts.isPropertySignature(decl) || decl.getSourceFile() !== typesSource) return null;
     const segments: string[] = [];
@@ -85,7 +52,7 @@ export async function scanUsage(files: string[], typesFile: string, typeToKey: M
     for (;;) {
       if (ts.isPropertySignature(node)) {
         const name = ts.isIdentifier(node.name) || ts.isStringLiteral(node.name) ? node.name.text : null;
-        // A name the path syntax can't express: count the parent object as used instead.
+        // Path syntax can't express this name, so count the parent as used.
         if (name === null || !SIMPLE_NAME.test(name) || name === "__proto__" || name === "constructor" || name === "prototype") segments.length = 0;
         else segments.unshift(`.${name}`);
       } else if (ts.isArrayTypeNode(node)) {
@@ -107,7 +74,6 @@ export async function scanUsage(files: string[], typesFile: string, typeToKey: M
     }
   };
 
-  /** Is this access immediately read further (data.current.x), so only the deeper read counts? */
   const readFurther = (node: TS.Expression): boolean => {
     let child: TS.Node = node;
     let p: TS.Node = node.parent;
@@ -115,20 +81,14 @@ export async function scanUsage(files: string[], typesFile: string, typeToKey: M
       child = p;
       p = p.parent;
     }
-    // A further read through a generated property (data.current -> .temperature_2m),
-    // or an array method whose callback reads the elements (slides.map(s => s.title)),
-    // is the deeper read. Anything else (`.length`, `.toString()`) uses this value.
     if (ts.isPropertyAccessExpression(p) && p.expression === child) {
       const sym = checker.getSymbolAtLocation(p.name);
       if (sym?.declarations?.some((d) => d.getSourceFile() === typesSource)) return true;
       return ARRAY_ITERATION.has(p.name.text) && isArrayLike(node);
     }
-    // slides[0]: deeper only if that element is itself read further (slides[0].title).
     if (ts.isElementAccessExpression(p) && p.expression === child) {
       return ts.isStringLiteralLike(p.argumentExpression) || readFurther(p);
     }
-    // const { a, b } = data.current: the binding elements record the deeper reads,
-    // unless a `...rest` keeps the remainder of the object.
     if (ts.isVariableDeclaration(p) && p.initializer === child && ts.isObjectBindingPattern(p.name)) {
       return !p.name.elements.some((e) => e.dotDotDotToken);
     }
@@ -145,7 +105,6 @@ export async function scanUsage(files: string[], typesFile: string, typeToKey: M
         recordSymbol(objType.getProperty(node.argumentExpression.text));
       }
     } else if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent)) {
-      // { author: { name } }: the inner pattern records the deeper read (unless it keeps a ...rest).
       const nested = ts.isObjectBindingPattern(node.name) && !node.name.elements.some((e) => e.dotDotDotToken);
       const nameNode = nested ? node.propertyName : (node.propertyName ?? node.name);
       const name = nameNode && (ts.isIdentifier(nameNode) || ts.isStringLiteral(nameNode)) ? nameNode.text : null;
@@ -154,7 +113,6 @@ export async function scanUsage(files: string[], typesFile: string, typeToKey: M
         recordSymbol(parentType.getProperty(name));
       }
     } else if (ts.isShorthandPropertyAssignment(node) && ts.isObjectLiteralExpression(node.parent) && ts.isBinaryExpression(node.parent.parent)) {
-      // ({ title } = video): destructuring assignment.
       recordSymbol(checker.getShorthandAssignmentValueSymbol(node));
     }
     ts.forEachChild(node, visit);
@@ -167,7 +125,6 @@ export async function scanUsage(files: string[], typesFile: string, typeToKey: M
     visit(sf);
   }
 
-  // A path already covered by a shorter one adds nothing ($.a covers $.a.b).
   const byKey = new Map<string, string[]>();
   for (const [key, set] of found) {
     const paths = [...set].sort();

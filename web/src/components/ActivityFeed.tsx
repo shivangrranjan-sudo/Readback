@@ -3,7 +3,6 @@ import { humanize, Skeleton, spanText, timeAgo, useData } from "../lib.tsx";
 
 type Tone = "critical" | "good" | "warning" | "accent" | "neutral";
 
-/** How each kind of event reads in the feed: tone of the dot, a sentence, and where clicking goes. */
 function describe(item: ActivityItem): { tone: Tone; text: string; href: string | null } {
   const monitor = item.monitorName ?? "All monitors";
   const monitorHref = item.monitorId ? `#/monitors/${item.monitorId}` : null;
@@ -44,9 +43,7 @@ function describe(item: ActivityItem): { tone: Tone; text: string; href: string 
   }
 }
 
-/** "Recent activity": incidents, drifts, alerts and maintenance in one timeline. */
 export function ActivityFeed({ limit = 25 }: { limit?: number }) {
-  // Live updates refresh this as soon as anything changes; 15s is only the fallback.
   const [data, error] = useData(() => api<{ items: ActivityItem[] }>("GET", `/api/activity?limit=${limit}`), [limit], 15000);
 
   return (

@@ -1,21 +1,3 @@
-/**
- * Incident lifecycle decisions, as a pure function.
- *
- *            unhealthy streak ≥ failureThreshold
- *   HEALTHY ───────────────────────────────────────▶ INCIDENT OPEN
- *      ▲                                               │   │
- *      │      healthy streak ≥ recoveryThreshold       │   │ more failures:
- *      └───────────────────────────────────────────────┘   │ counted on the same
- *                                                          ▼ incident (no new alert)
- *
- * "Unhealthy" means a failed check, or a degraded (latency-anomaly) check.
- * Latency anomalies need a longer streak (at least LATENCY_MIN_STREAK) because
- * a single slow response is normal; a sustained slowdown is an incident.
- *
- * The DB layer applies the decision inside a transaction holding a row lock on
- * the monitor, and a partial unique index guarantees at most one open incident
- * per monitor even if that locking were ever bypassed.
- */
 import type { CheckStatus, FailureKind } from "../monitoring/checkRunner.ts";
 
 export const LATENCY_MIN_STREAK = 3;

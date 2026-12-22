@@ -1,15 +1,3 @@
-/**
- * "Is it me or them?" in the check view: where the time went (one bar split
- * into the request's phases) and, for bad checks, the likely cause.
- *
- * The bar separates the two halves of the question: the grey segments are
- * the network (finding and reaching the server), the blue ones are the server
- * itself thinking and the download. Neighbouring segments always differ
- * clearly in lightness (colours are tokens in styles.css, validated for
- * colour-blind readers), and pointing at a segment or a legend row
- * highlights that step, so nobody has to match colours by eye. A slow check with a long blue segment is their server; a
- * long grey one is the path between you and them.
- */
 import { useState } from "react";
 import type { CheckDetail, Evidence, PhaseTimings, RequestPhase, Verdict } from "../api.ts";
 
@@ -38,17 +26,11 @@ export const VERDICT_LABEL: Record<Verdict, string> = {
 
 const EVIDENCE_LABEL: Record<Evidence, string> = { strong: "Strong evidence", moderate: "Moderate evidence", weak: "Weak evidence" };
 
-/** "Your side", or "Probably your side" when the evidence is only moderate. */
 export function verdictWords(verdict: Verdict, evidence: Evidence | null | undefined): string {
   if (evidence === "moderate" && (verdict === "local" || verdict === "remote")) return `Probably ${VERDICT_LABEL[verdict].toLowerCase()}`;
   return VERDICT_LABEL[verdict];
 }
 
-/**
- * Small tag for tables. "Your side" is the one that changes what you do next,
- * so it stands out. It stays short; hovering says it's a likely cause and how
- * strong the evidence is.
- */
 export function VerdictTag({ verdict, evidence }: { verdict: Verdict | null | undefined; evidence?: Evidence | null }) {
   if (!verdict) return null;
   const title = `Likely cause: ${verdictWords(verdict, evidence).toLowerCase()}${evidence ? ` (${EVIDENCE_LABEL[evidence].toLowerCase()})` : ""}`;
@@ -63,10 +45,8 @@ export function PhaseBar({ timings, slowest }: { timings: PhaseTimings; slowest?
   const parts = PHASES.map((p) => ({ ...p, ms: timings[p.field] as number | null })).filter((p) => p.ms !== null);
   const failed = timings.failedDuring;
   const total = parts.reduce((n, p) => n + (p.ms ?? 0), 0);
-  // A failure gets a visible stub even after 0 ms, so "where it stopped" always shows.
   const failStub = failed ? Math.max(total * 0.08, 1) : 0;
   const scale = total + failStub || 1;
-  // The step being pointed at (in the bar or the legend); the others fade.
   const [active, setActive] = useState<RequestPhase | "failed" | null>(null);
   const point = (key: RequestPhase | "failed") => ({ onPointerEnter: () => setActive(key), onPointerLeave: () => setActive(null) });
   const pct = (ms: number | null) => (total > 0 && ms !== null ? ` (${Math.round((100 * ms) / total)}%)` : "");
@@ -109,16 +89,11 @@ export function PhaseBar({ timings, slowest }: { timings: PhaseTimings; slowest?
   );
 }
 
-/**
- * The summary starts with "Their side: " / "Your side: " so it reads on its
- * own in an alert; here the heading already says that.
- */
 const withoutSide = (summary: string) => {
   const rest = summary.replace(/^(Probably )?(their|your) side(: |, )/i, "");
   return rest === summary ? summary : rest.charAt(0).toUpperCase() + rest.slice(1);
 };
 
-/** "Likely cause" for a bad check, plus whether it was a one-off. */
 export function DiagnosisPanel({ check }: { check: CheckDetail }) {
   const d = check.diagnosis;
   const bad = check.status !== "passed";

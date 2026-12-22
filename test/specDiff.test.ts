@@ -13,7 +13,6 @@ const v2 = parseOpenApiDocument(read("openapi-v2.yaml"));
 const find = (d: SpecDiff, kind: string, where?: string) =>
   d.operations.flatMap((o) => o.changes.map((c) => ({ ...c, op: `${o.method} ${o.path}` }))).filter((c) => c.kind === kind && (!where || c.location.includes(where)));
 
-/** Build a tiny spec whose GET /x 200 response has the given schema. */
 const spec = (schema: object, version = "3.1.0", extra: object = {}) =>
   parseOpenApiDocument({
     openapi: version,
@@ -111,7 +110,6 @@ describe("spec comparison API", () => {
     assert.ok(affected[one.body.monitor.id].breaking >= 4);
     assert.equal(affected[list.body.monitor.id].operationRemoved, true);
 
-    // Candidate documents can be compared without being saved.
     const adhoc = await s.call("POST", `/api/specs/${a.body.spec.id}/compare`, { document: read("openapi-v2.yaml") });
     assert.deepEqual(adhoc.body.diff.summary, cmp.body.diff.summary);
     assert.equal((await s.call("POST", `/api/specs/${a.body.spec.id}/compare`, { document: "openapi: 2.0" })).status, 400);

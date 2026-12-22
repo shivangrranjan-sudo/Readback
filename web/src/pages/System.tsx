@@ -2,7 +2,6 @@ import { api, apiText, type CoverageReport } from "../api.ts";
 import { ErrorBox, fmtTime, spanText, timeAgo, useData } from "../lib.tsx";
 import { Facts, PageHeader } from "../ui.tsx";
 
-/** Parse Prometheus text format into name{labels} -> value samples. */
 function parseMetrics(text: string): { name: string; labels: Record<string, string>; value: number }[] {
   const out: { name: string; labels: Record<string, string>; value: number }[] = [];
   for (const line of text.split("\n")) {
@@ -25,11 +24,6 @@ function fmtSeconds(s: number): string {
 
 const pct = (v: number | null) => (v === null ? "—" : `${Number(v.toFixed(2))}%`);
 
-/**
- * Was Readback watching? Checks only happen while a worker runs; when the
- * machine sleeps or the stack is stopped, nothing is checked and nothing
- * looks wrong. This card makes those periods visible.
- */
 function Watching() {
   const [day] = useData(() => api<CoverageReport>("GET", "/api/coverage?hours=24"), [], 15000);
   const [week, error] = useData(() => api<CoverageReport>("GET", "/api/coverage?hours=168"), [], 60000);

@@ -1,8 +1,3 @@
-/**
- * Regression tests for robustness fixes: header-only edits, rescheduling,
- * leases, sign-in lockout, security headers, AI evidence selection, and the
- * "test before save" endpoint.
- */
 import assert from "node:assert/strict";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -27,7 +22,6 @@ describe("monitor edits", () => {
     const p = await s.call("PATCH", `/api/monitors/${m.body.monitor.id}`, { headers: { "X-Trace": "1" } });
     assert.equal(p.status, 200);
     assert.deepEqual(p.body.monitor.headers, { "x-trace": "1", "content-type": "application/json" });
-    // An explicit content-type from the user still wins.
     const q = await s.call("PATCH", `/api/monitors/${m.body.monitor.id}`, { headers: { "Content-Type": "application/vnd.api+json" } });
     assert.equal(q.body.monitor.headers["content-type"], "application/vnd.api+json");
   });
@@ -49,11 +43,9 @@ describe("monitor edits", () => {
     const wait = new Date(p.body.monitor.nextRunAt).getTime() - Date.now();
     assert.ok(wait <= 31_000, `next run in ${wait} ms`);
 
-    // A longer interval never pulls the next run later than already planned.
     const longer = await s.call("PATCH", `/api/monitors/${id}`, { intervalSeconds: 7200 });
     assert.ok(new Date(longer.body.monitor.nextRunAt).getTime() - Date.now() <= 31_000);
 
-    // Re-enabling together with an interval change is still due right away.
     await s.call("PATCH", `/api/monitors/${id}`, { enabled: false });
     const re = await s.call("PATCH", `/api/monitors/${id}`, { enabled: true, intervalSeconds: 600 });
     assert.equal(re.status, 200, JSON.stringify(re.body));
@@ -63,7 +55,6 @@ describe("monitor edits", () => {
   it("leases cover every attempt, the setup step and the backoff sleeps", async () => {
     const m = await s.call("POST", "/api/monitors", { name: "lease", url: `${s.demoUrl}/users/42`, timeoutMs: 10_000, maxRetries: 2 });
     const r = await s.ctx.db.query<{ secs: number }>(`SELECT (${leaseSecondsSql("m.")})::float AS secs FROM monitors m WHERE m.id = $1`, [m.body.monitor.id]);
-    // 3 attempts + 1 setup request at 10s each, 2 backoffs of up to 4s, 60s slack.
     assert.equal(r.rows[0]!.secs, 10 * 4 + 2 * 4 + 60);
   });
 });
@@ -97,7 +88,6 @@ describe("sign-in lockout and security headers", () => {
     assert.equal(blocked.status, 429, "even the right token is refused during a lockout");
     assert.ok(Number(blocked.headers.get("retry-after")) >= 1);
     assert.equal(((await blocked.json()) as { error: { code: string } }).error.code, "too_many_attempts");
-    // Public endpoints are unaffected.
     assert.equal((await fetch(`${url}/health`)).status, 200);
   });
 
@@ -216,17 +206,14 @@ describe("test before save", () => {
     const id = m.body.monitor.id;
     const before = await counts();
 
-    // Only the changed field is sent; the login step comes from the saved monitor.
     const kept = await s.call("POST", "/api/monitors/test", { monitorId: id, assertions: [{ path: "email", operator: "exists" }] });
     assert.equal(kept.body.result.status, "passed", JSON.stringify(kept.body.result));
     assert.ok(!JSON.stringify(kept.body).includes("demo-password"));
 
-    // Explicitly removing the login step makes the protected endpoint refuse us.
     const removed = await s.call("POST", "/api/monitors/test", { monitorId: id, setupStep: null });
     assert.equal(removed.body.result.failureKind, "http_error");
     assert.equal(removed.body.result.httpStatus, 401);
 
-    // The saved monitor is untouched and nothing was recorded.
     assert.deepEqual(await counts(), before);
     assert.equal((await s.call("GET", `/api/monitors/${id}`)).body.monitor.setupStep.secretsConfigured, true);
   });

@@ -1,26 +1,9 @@
-/**
- * Property-path syntax used by assertions and schema-ignore rules.
- *
- * This is deliberately a small, well-defined subset of JSONPath rather than a
- * full implementation:
- *
- *   $                 the whole response body
- *   user.name         nested property
- *   $.user.name       same, with an explicit root
- *   items[0].id       array index
- *   items[*].id       every element of an array (wildcard)
- *
- * Property names must match /^[A-Za-z_][A-Za-z0-9_-]*$/. Names that could be
- * used for prototype pollution (__proto__, constructor, prototype) are rejected.
- */
-
 export type PathSegment =
   | { kind: "property"; name: string }
   | { kind: "index"; index: number }
   | { kind: "wildcard" };
 
 export interface ResolvedValue {
-  /** Concrete location, e.g. "$.items[2].id". */
   path: string;
   found: boolean;
   value: unknown;
@@ -43,7 +26,6 @@ export function parsePath(input: string): PathSegment[] {
   else if (rest.startsWith("$[")) rest = rest.slice(1);
 
   const segments: PathSegment[] = [];
-  // Split on dots that separate properties; brackets attach to the preceding name.
   const parts = rest.split(".");
   for (const [i, part] of parts.entries()) {
     if (part === "") throw new PathSyntaxError(`Invalid path "${input}": empty segment`);
@@ -60,7 +42,7 @@ export function parsePath(input: string): PathSegment[] {
       }
       segments.push({ kind: "property", name });
     } else if (brackets === "" || i > 0) {
-      // A bare "[0]" is only meaningful at the root (a top-level array).
+      // A bare "[0]" is only valid at the root.
       throw new PathSyntaxError(`Invalid path "${input}": empty segment`);
     }
 
@@ -91,11 +73,6 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
-/**
- * Resolve a path against a JSON value. Wildcards fan out, so the result can
- * contain zero, one or many values. A missing property yields a single
- * `found: false` entry at the point where resolution stopped.
- */
 export function resolvePath(root: unknown, segments: readonly PathSegment[]): ResolvedValue[] {
   let current: ResolvedValue[] = [{ path: "$", found: true, value: root }];
 
@@ -128,13 +105,6 @@ export function resolvePath(root: unknown, segments: readonly PathSegment[]): Re
   return current;
 }
 
-/**
- * Do two paths overlap, i.e. is one an ancestor of (or equal to) the other?
- * Array indices are treated as wildcards, so "$.items[3].id" overlaps
- * "items[*].id". Used for consumer-driven contracts: a change at "$.address"
- * affects a consumer of "address.city", and a change at "$.address.city.zip"
- * affects it too, but "$.address.postcode" does not.
- */
 export function pathsOverlap(concretePath: string, pattern: readonly PathSegment[]): boolean {
   const norm = (p: string) => p.replace(/\[(?:\d+|\*)\]/g, "[*]");
   const a = norm(concretePath);
@@ -143,11 +113,8 @@ export function pathsOverlap(concretePath: string, pattern: readonly PathSegment
   return isPrefix(a, b) || isPrefix(b, a);
 }
 
-/** Does `concretePath` (e.g. "$.items[3].meta.ts") match an ignore pattern ("items[*].meta")? */
 export function pathMatchesPrefix(concretePath: string, pattern: readonly PathSegment[]): boolean {
   const formatted = formatPath(pattern);
-  // Convert pattern to a regex where [*] matches any index and the pattern
-  // matches the path itself or anything nested beneath it.
   const escaped = formatted
     .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
     .replace(/\\\[\\\*\\\]/g, "\\[(?:\\d+|\\*)\\]");

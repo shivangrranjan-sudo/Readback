@@ -1,10 +1,3 @@
-/**
- * Minimal structured (JSON-lines) logger with mandatory redaction.
- *
- * Every log record passes through `redact`, which masks values under
- * sensitive-looking keys and bearer/basic credentials embedded in strings.
- * Redaction is applied centrally so an individual call site can't forget it.
- */
 type Level = "debug" | "info" | "warn" | "error";
 const LEVELS: Record<Level, number> = { debug: 10, info: 20, warn: 30, error: 40 };
 
@@ -63,5 +56,4 @@ export function createLogger(
   };
 }
 
-/** A logger that discards everything — handy in tests. */
 export const silentLogger: Logger = createLogger("error", {}, () => {});

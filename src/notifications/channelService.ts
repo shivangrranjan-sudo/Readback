@@ -5,7 +5,7 @@ import { checkDestination } from "../monitors/monitorService.ts";
 import { encryptSecret } from "../security/secrets.ts";
 import type { ChannelKind } from "./format.ts";
 
-// A permanent format identifier bound into stored ciphertexts (see AUTH_PURPOSE); never rename it.
+// bound into stored ciphertexts, never rename it
 export const WEBHOOK_SECRET_PURPOSE = "contractpulse:webhook-signing-secret";
 
 export interface Channel {
@@ -35,10 +35,6 @@ const mapChannel = (r: ChannelRow): Channel => ({
   createdAt: r.created_at,
 });
 
-/**
- * Create a webhook channel. The signing secret is returned exactly once, at
- * creation; afterwards only its encrypted form exists.
- */
 export async function createChannel(
   ctx: AppContext,
   input: { name: string; url: string; kind?: ChannelKind; enabled?: boolean },

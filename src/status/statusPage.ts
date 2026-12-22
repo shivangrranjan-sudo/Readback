@@ -1,20 +1,4 @@
-/**
- * Data for the public status page: an unauthenticated, read-only summary
- * meant for the people who USE the monitored APIs.
- *
- * Because anyone can read it, it is deliberately minimal:
- *   exposed:  monitor names, a coarse state, uptime percentages, incident
- *             titles (our own fixed category titles) and times.
- *   never:    URLs, headers, error messages, response details, ids of
- *             checks/specs, credentials, or disabled monitors.
- * It is off unless PUBLIC_STATUS_PAGE=true, and the result is cached for a
- * few seconds so the endpoint cannot be used to load the database.
- *
- * Uptime uses the hourly rollups where they exist and the raw checks for
- * hours not rolled up yet (the current hour, or a fresh install), so the
- * number is right from the first check. "Up" means passed or degraded
- * (slow but correct); checks during maintenance windows are excluded.
- */
+// Public and unauthenticated, so keep it minimal: no URLs, errors or ids.
 import type { Queryable } from "../db/database.ts";
 
 export type PublicState = "operational" | "degraded" | "down" | "maintenance" | "unknown";
@@ -29,7 +13,6 @@ export interface StatusPage {
     uptimePercent: number | null;
     lastCheckedAt: string | null;
     incident: { title: string; since: string } | null;
-    /** Oldest first; one entry per day in the window. null = no data that day. */
     daily: { date: string; uptimePercent: number | null }[];
   }[];
   recentIncidents: { monitor: string; title: string; openedAt: string; resolvedAt: string | null }[];
@@ -51,8 +34,7 @@ export async function buildStatusPage(db: Queryable, days = 30): Promise<StatusP
       WHERE m.enabled ORDER BY m.name, m.id`,
   );
 
-  // Days are UTC calendar days, computed here rather than with the database
-  // session's time zone, so the buckets line up with the dates we render.
+  // UTC days computed here so buckets match the rendered dates
   const today = new Date();
   const windowStart = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - (days - 1)));
   const daily = await db.query<{ monitor_id: number; day: string; up: number; judged: number }>(
@@ -106,7 +88,6 @@ export async function buildStatusPage(db: Queryable, days = 30): Promise<StatusP
     if (m.in_maintenance) state = "maintenance";
     else if (m.incident_title) state = m.incident_category === "latency_anomaly" ? "degraded" : "down";
     else if (m.last_status === null) state = "unknown";
-    // A failing check below the incident threshold is not yet an outage.
     else state = m.last_status === "passed" ? "operational" : "degraded";
     return {
       name: m.name,
@@ -140,14 +121,13 @@ export async function buildStatusPage(db: Queryable, days = 30): Promise<StatusP
   };
 }
 
-/** Wrap a loader so concurrent/rapid callers share one result for `ttlMs`. */
 export function cached<T>(load: () => Promise<T>, ttlMs: number): () => Promise<T> {
   let value: { at: number; data: Promise<T> } | null = null;
   return () => {
     if (!value || Date.now() - value.at >= ttlMs) {
       const data = load();
       value = { at: Date.now(), data };
-      // Never cache a failure.
+      // never cache a failure
       data.catch(() => {
         if (value?.data === data) value = null;
       });

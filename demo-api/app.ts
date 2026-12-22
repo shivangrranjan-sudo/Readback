@@ -1,17 +1,4 @@
-/**
- * Controlled demo API.
- *
- * A deliberately misbehaving service used for demos and deterministic
- * integration tests. Its behaviour is switched at runtime through
- * POST /__control/scenario, so a reviewer can watch Readback detect each
- * kind of regression and then recover when the scenario is reset.
- *
- * It also includes a tiny webhook receiver (/webhooks) so alert delivery can be
- * demonstrated without any third-party service.
- *
- * This is a test fixture: it is NOT part of Readback's security boundary
- * and should only ever listen on localhost / an internal Docker network.
- */
+// Test fixture only: keep it on localhost or an internal network.
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -119,7 +106,7 @@ export function createDemoApp(opts: { slowMs?: number; timeoutMs?: number } = {}
         await delay(hangMs);
         return void res.json(user);
       case "deprecated":
-        res.setHeader("deprecation", "@1767225600"); // 1 Jan 2026 (RFC 9745 date)
+        res.setHeader("deprecation", "@1767225600"); // 1 Jan 2026
         res.setHeader("sunset", new Date(Date.now() + 30 * 86_400_000).toUTCString());
         res.setHeader("link", '<https://demo.example/docs/migrate-to-v2>; rel="deprecation"; type="text/html"');
         return void res.json(user);
@@ -128,7 +115,6 @@ export function createDemoApp(opts: { slowMs?: number; timeoutMs?: number } = {}
     }
   });
 
-  // ---- login + token-protected resource, for setup-step (multi-step) checks
   const DEMO_USER = { username: "demo", password: "demo-password" };
   const tokens = new Set<string>();
   app.post("/auth/login", (req, res) => {
@@ -153,7 +139,6 @@ export function createDemoApp(opts: { slowMs?: number; timeoutMs?: number } = {}
     res.json({ items: [baseUser(), { ...baseUser(), id: 43, name: "Sam Lee", email: "sam@example.com" }], total: 2 });
   });
 
-  // ---- webhook receiver for demonstrating alerts
   app.post("/webhooks", (req, res) => {
     webhooks.unshift({
       receivedAt: new Date().toISOString(),
@@ -179,7 +164,6 @@ export function createDemoApp(opts: { slowMs?: number; timeoutMs?: number } = {}
       scenario = s;
     },
     webhooks,
-    /** Cancel pending delays (lets tests shut down promptly). */
     clearTimers: () => {
       for (const t of pending) clearTimeout(t);
       pending.clear();

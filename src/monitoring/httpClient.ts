@@ -1,12 +1,3 @@
-/**
- * Outbound HTTP client used for monitor checks and webhook delivery.
- *
- * Built on node:http/https rather than fetch because we need control that
- * fetch doesn't expose: a custom DNS lookup (SSRF enforcement at connect
- * time), a hard response-size cap applied *after* decompression (zip bombs),
- * manual redirect handling with per-hop validation, and per-phase timing
- * (DNS, connect, TLS, server wait, download) for "is it me or them?".
- */
 import http from "node:http";
 import net from "node:net";
 import https from "node:https";
@@ -28,32 +19,19 @@ export type RequestErrorKind =
   | "response_too_large"
   | "redirect_error";
 
-/** The steps of one HTTP exchange, in order. */
 export type RequestPhase = "dns" | "connect" | "tls" | "wait" | "download";
 
-/**
- * Where the time went in one request (the final one, after redirects), in ms.
- * A phase that didn't happen is null: no DNS for an IP address, no TLS for
- * plain HTTP, and nothing after the phase a request failed in.
- *   dns       resolving the host name
- *   connect   opening the TCP connection
- *   tls       the HTTPS handshake
- *   wait      from sending the request to the first response byte (server think time)
- *   download  receiving the rest of the response
- */
 export interface PhaseTimings {
   dnsMs: number | null;
   connectMs: number | null;
   tlsMs: number | null;
   waitMs: number | null;
   downloadMs: number | null;
-  /** The phase the request was in when it failed; null if it completed. */
   failedDuring: RequestPhase | null;
 }
 
 export class RequestError extends Error {
   readonly kind: RequestErrorKind;
-  /** Set when the failure happened on the wire (not for "blocked" before connecting). */
   readonly timings: PhaseTimings | null;
   constructor(kind: RequestErrorKind, message: string, timings: PhaseTimings | null = null) {
     super(message);
@@ -69,7 +47,6 @@ export interface HttpRequestOptions {
   body?: string | null;
   timeoutMs: number;
   maxResponseBytes: number;
-  /** 0 disables redirect following: the 3xx response is returned as-is. */
   maxRedirects: number;
   policy: SsrfPolicy;
 }
@@ -80,16 +57,12 @@ export interface HttpResponse {
   body: Buffer;
   finalUrl: string;
   redirects: string[];
-  /** Total time including redirects, ms. */
   latencyMs: number;
-  /** Time to first response byte of the final request, ms. */
   ttfbMs: number;
-  /** Phase breakdown of the final request. */
   timings: PhaseTimings;
 }
 
 const USER_AGENT = "Readback/1.0 (API contract monitor)";
-/** Headers that must not survive a redirect to a different origin. */
 const CREDENTIAL_HEADERS = ["authorization", "proxy-authorization", "cookie"];
 
 export async function httpRequest(opts: HttpRequestOptions): Promise<HttpResponse> {
@@ -101,8 +74,6 @@ export async function httpRequest(opts: HttpRequestOptions): Promise<HttpRespons
   let method = opts.method.toUpperCase();
   let body = opts.body ?? null;
   let headers: Record<string, string> = { ...(opts.headers ?? {}) };
-  // Extra credential headers the user configured (e.g. X-Api-Key) are also
-  // origin-bound; remember which ones to strip on cross-origin redirects.
   const sensitive = new Set([...CREDENTIAL_HEADERS, ...Object.keys(headers).map((h) => h.toLowerCase()).filter(isSensitiveHeaderName)]);
   const originalOrigin = url.origin;
 
@@ -125,7 +96,7 @@ export async function httpRequest(opts: HttpRequestOptions): Promise<HttpRespons
       if (next.origin !== originalOrigin) {
         headers = Object.fromEntries(Object.entries(headers).filter(([k]) => !sensitive.has(k.toLowerCase())));
       }
-      // 303 always, and 301/302 for non-GET (matching browsers) become GET without a body.
+      // Like browsers: 303 always, 301/302 for non-GET, become GET without a body.
       if (res.status === 303 || ((res.status === 301 || res.status === 302) && method !== "GET" && method !== "HEAD")) {
         method = "GET";
         body = null;
@@ -169,8 +140,6 @@ function singleRequest(
   const secure = url.protocol === "https:";
   const transport = secure ? https : http;
   const start = performance.now();
-  // Moments (performance.now()) at which each phase ended. Every check opens
-  // a fresh socket (agent: false), so these events fire for every request.
   const marks: PhaseMarks = {};
   const needsDns = net.isIP(url.hostname.replace(/^\[|\]$/g, "")) === 0;
   const timings = (): PhaseTimings => phaseTimings(start, marks, needsDns, secure);
@@ -201,8 +170,7 @@ function singleRequest(
           ...(body !== null ? { "content-length": String(Buffer.byteLength(body)) } : {}),
         },
         lookup: createSafeLookup(opts.policy, port) as unknown as typeof import("node:dns").lookup,
-        // Don't pool connections across checks: each check gets a fresh
-        // lookup + connect, so SSRF enforcement always runs.
+        // No pooling, so the SSRF-checked lookup runs for every check.
         agent: false,
       },
       (res) => {
@@ -243,8 +211,7 @@ function singleRequest(
     );
 
     req.on("socket", (socket) => {
-      // "lookup" also fires when the lookup FAILED (with the error as its first
-      // argument); only a successful one ends the DNS phase.
+      // "lookup" also fires on failure; only a successful one ends the DNS phase.
       socket.on("lookup", (err: Error | null) => {
         if (!err) marks.lookup ??= performance.now();
       });
@@ -283,11 +250,9 @@ const PHASE_WORDS: Record<RequestPhase, string> = {
   download: "while receiving the response",
 };
 
-/** Turn the phase end-marks of one request into durations, and find the phase it stopped in. */
 export function phaseTimings(start: number, marks: PhaseMarks, needsDns: boolean, secure: boolean): PhaseTimings {
   const ms = (from: number | undefined, to: number | undefined) =>
     from === undefined || to === undefined ? null : Math.max(0, Math.round(to - from));
-  // Each phase starts where the previous one ended.
   const dnsEnd = needsDns ? marks.lookup : start;
   const connected = marks.connect;
   const handshaken = secure ? marks.tls : connected;

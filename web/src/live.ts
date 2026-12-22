@@ -1,14 +1,4 @@
-/**
- * Live updates: one shared connection to the server's event stream
- * (GET /api/events, Server-Sent Events). When the server reports that
- * something changed, every subscribed data hook reloads immediately.
- *
- * The browser's built-in EventSource can't send an Authorization header, so
- * the stream is read with fetch() instead. The connection is opened when the
- * first subscriber appears, closed when the last one leaves, and re-opened
- * automatically after a network drop. If it can't connect at all, pages
- * simply keep polling: live updates are an improvement, never a requirement.
- */
+// read with fetch() since EventSource can't send an Authorization header
 import { getToken } from "./api.ts";
 
 type Listener = () => void;
@@ -31,7 +21,7 @@ async function connect(): Promise<void> {
       headers: { authorization: `Bearer ${getToken() ?? ""}`, accept: "text/event-stream" },
       signal: mine.signal,
     });
-    // 401: wrong token (the normal API calls will send the user to sign in). 404: older server.
+    // 401: bad token, 404: older server
     if (res.status === 401 || res.status === 404) giveUp = true;
     if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
 
@@ -43,7 +33,7 @@ async function connect(): Promise<void> {
       const { done, value } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
-      // Events are separated by a blank line.
+      // events are separated by a blank line
       let end: number;
       while ((end = buffer.indexOf("\n\n")) >= 0) {
         const block = buffer.slice(0, end);
@@ -51,7 +41,7 @@ async function connect(): Promise<void> {
         const event = /^event: (.+)$/m.exec(block)?.[1];
         if (event === "change") notify();
         else if (event === "ready") {
-          // After a reconnect we may have missed changes while offline.
+          // may have missed changes while offline
           if (everConnected) notify();
           everConnected = true;
         }
@@ -73,7 +63,6 @@ async function connect(): Promise<void> {
   }
 }
 
-/** Call `fn` whenever the server reports a change. Returns an unsubscribe function. */
 export function subscribeLive(fn: Listener): () => void {
   listeners.add(fn);
   if (!controller && retry === undefined) void connect();

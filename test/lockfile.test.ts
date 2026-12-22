@@ -90,7 +90,6 @@ describe("lockfile format", () => {
 
 describe("type generation", () => {
   it("maps observed shapes to TypeScript", () => {
-    // Three responses: `nick` only sometimes present, `email` sometimes null, tags empty once.
     const schema = [
       { id: 1, email: "a@x", tags: [], meta: {}, "content-type": "x", mixed: [1] },
       { id: 2, email: null, nick: "b", tags: ["t"], meta: {}, "content-type": "x", mixed: ["s"] },
@@ -116,7 +115,6 @@ describe("type generation", () => {
     assert.equal(changes.length, 1);
     assert.equal(changes[0]!.severity, "non_breaking");
     assert.match(changes[0]!.message, /only seen as null/);
-    // A field with a known type turning null is still breaking.
     assert.equal(diffSchemas(base, inferSchema({ login: null, bio: null }))[0]!.severity, "breaking");
   });
 
@@ -129,7 +127,6 @@ describe("type generation", () => {
   });
 });
 
-/** The CLI against an in-memory file system. */
 function harness(env: Record<string, string> = {}) {
   const files = new Map<string, string>();
   const run = async (...argv: string[]) => {
@@ -239,7 +236,6 @@ describe("CLI: lock against a live API", () => {
     assert.equal(upd.code, EXIT_OK, upd.out);
     assert.match(upd.out, /email/);
     assert.deepEqual(h.lock().apis["demo-user"]!.schema.properties!.email!.types, ["null", "string"]);
-    // Both the old and the new form now verify.
     assert.equal((await h.run("lock", "verify", "--allow-host", host)).code, EXIT_OK);
     assert.equal((await scenario("nullable_field", () => h.run("lock", "verify", "--allow-host", host))).code, EXIT_OK);
 

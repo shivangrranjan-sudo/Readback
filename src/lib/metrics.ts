@@ -1,14 +1,3 @@
-/**
- * Minimal Prometheus metrics (text exposition format 0.0.4), no dependency.
- *
- * Process-local counters and histograms record what this process did
- * (checks run, webhooks sent, HTTP requests). Gauges that describe shared
- * state (open incidents, scheduler lag, outbox backlog) are computed from the
- * database at scrape time, so every replica reports the same truth.
- *
- * Label values are always drawn from small fixed sets (status, failure kind,
- * status class) — never URLs or ids — to keep cardinality bounded.
- */
 type Labels = Record<string, string>;
 
 const key = (labels: Labels) =>
@@ -83,7 +72,6 @@ export function gauge(name: string, help: string, samples: { labels?: Labels; va
 
 const SECONDS = [0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30];
 
-/** Process-wide metric instances. */
 export const metrics = {
   checksTotal: new Counter("readback_checks_total", "Checks executed by this process, by result"),
   checkDuration: new Histogram("readback_check_duration_seconds", "End-to-end check execution time (request, validation, persistence)", SECONDS),

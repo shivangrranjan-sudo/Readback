@@ -1,16 +1,4 @@
-/**
- * A tiny "morning summary" that depends on four public APIs, written the way
- * Readback recommends: every response is typed with the types generated from
- * the contract lockfile (readback-types.ts), never with hand-written types.
- *
- *   node examples/consumer/morning.ts
- *
- * CI keeps this honest (.github/workflows/contracts.yml):
- *   readback lock verify   the four APIs still return the locked shapes
- *   readback types --check readback-types.ts matches the lockfile
- *   readback lock scan     the lockfile lists exactly the fields this file reads,
- *                          so a change to any other field never fails the build
- */
+// Run: node examples/consumer/morning.ts
 import type { GithubRestApi, HttpbinJson, OpenMeteoForecast, YoutubeOembed } from "./readback-types.ts";
 
 async function getJson<T>(url: string): Promise<T> {

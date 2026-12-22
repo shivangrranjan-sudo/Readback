@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { HistoryPoint } from "../api.ts";
 
-/** Measure an element's width so SVGs draw in real pixels (text never scales). */
 function useWidth<T extends HTMLElement>(fallback = 720): [React.RefObject<T | null>, number] {
   const ref = useRef<T>(null);
   const [w, setW] = useState(fallback);
@@ -30,7 +29,6 @@ const fmtBucket = (iso: string, resolution: "hour" | "day") =>
 const H = 200;
 const M = { top: 12, right: 64, bottom: 24, left: 44 };
 
-/** Stacked bars of check outcomes per bucket (status colors + legend with icons). */
 export function OutcomeChart({ points, resolution }: { points: HistoryPoint[]; resolution: "hour" | "day" }) {
   const [ref, W] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<number | null>(null);
@@ -64,7 +62,6 @@ export function OutcomeChart({ points, resolution }: { points: HistoryPoint[]; r
           ].filter((s) => s.v > 0);
           return (
             <g key={p.bucketStart} onMouseEnter={() => setHover(i)}>
-              {/* full-height hit target, bigger than the mark */}
               <rect x={M.left + i * slot} y={M.top} width={slot} height={ih} fill="transparent" />
               {segs.map((s, k) => {
                 const top = acc + s.v;
@@ -100,7 +97,6 @@ export function OutcomeChart({ points, resolution }: { points: HistoryPoint[]; r
   );
 }
 
-/** p50 and p95 latency lines (two series: legend + direct end labels). */
 export function LatencyTrendChart({ points, resolution }: { points: HistoryPoint[]; resolution: "hour" | "day" }) {
   const [ref, W] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<number | null>(null);
@@ -150,7 +146,6 @@ export function LatencyTrendChart({ points, resolution }: { points: HistoryPoint
         ))}
         <path d={line("latencyP95")} fill="none" stroke="var(--series-2)" strokeWidth={2} strokeLinejoin="round" />
         <path d={line("latencyP50")} fill="none" stroke="var(--series-1)" strokeWidth={2} strokeLinejoin="round" />
-        {/* Point markers keep sparse data (incl. a single period) visible. */}
         {withData.length <= 48 && withData.map((p, i) => (
           <g key={p.bucketStart}>
             <circle cx={x(i)} cy={y(p.latencyP95 ?? 0)} r={4} fill="var(--series-2)" stroke="var(--surface-1)" strokeWidth={2} />

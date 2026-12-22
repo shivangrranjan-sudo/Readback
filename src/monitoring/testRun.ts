@@ -1,13 +1,3 @@
-/**
- * "Test before save": run a monitor configuration once and return the result
- * without storing anything. No check row, no incident, no baseline learning,
- * no notifications — it only answers "would this configuration work?".
- *
- * When `monitorId` is given, fields that are not supplied fall back to the
- * saved monitor. That is what makes "edit, then test" work for secrets: the
- * dashboard never holds the stored credentials, so it sends only what the
- * user changed and the server fills in the rest (in memory only).
- */
 import { z } from "zod";
 import type { AppContext } from "../context.ts";
 import { badRequest } from "../lib/errors.ts";
@@ -27,7 +17,6 @@ import { diagnoseOutcome } from "./checkService.ts";
 import type { SetupStepRuntime } from "./setupStep.ts";
 
 export const monitorTestSchema = monitorPatchSchema.extend({
-  /** Saved monitor to take unspecified fields (including stored secrets) from. */
   monitorId: z.number().int().positive().optional(),
 });
 export type MonitorTestInput = z.infer<typeof monitorTestSchema>;
@@ -46,13 +35,11 @@ export async function testMonitorConfig(ctx: AppContext, input: MonitorTestInput
   if (!rawUrl) throw badRequest("url is required");
   const url = await checkDestination(ctx, rawUrl);
 
-  // Request body + headers, with the same content-type rule as saving.
   let requestBody = saved?.requestBody ?? null;
   let isJson = requestBody !== null && /^application\/json\b/i.test(saved?.headers["content-type"] ?? "");
   if (input.body !== undefined) ({ body: requestBody, isJson } = bodyOf(input.body));
   const headers = prepareHeaders(input.headers ?? saved?.headers ?? {}, isJson);
 
-  // Credentials: supplied > stored > none.
   let authHeaders: Record<string, string> = {};
   if (input.auth !== undefined) authHeaders = input.auth ? authHeadersOf(input.auth) : {};
   else if (saved) authHeaders = decryptAuthHeaders(ctx, saved);
@@ -82,8 +69,6 @@ export async function testMonitorConfig(ctx: AppContext, input: MonitorTestInput
     validator = await loadValidator(ctx.db, openapi);
   }
 
-  // For a saved monitor, compare against its accepted baseline so the test
-  // shows the same drift a real check would. A new monitor has none yet.
   const driftDetection = input.driftDetection ?? saved?.driftDetection ?? MONITOR_DEFAULTS.driftDetection;
   const baseline = saved && driftDetection ? await getCurrentBaseline(ctx.db, saved.id) : null;
 
@@ -95,7 +80,6 @@ export async function testMonitorConfig(ctx: AppContext, input: MonitorTestInput
       requestBody,
       timeoutMs: input.timeoutMs ?? saved?.timeoutMs ?? MONITOR_DEFAULTS.timeoutMs,
       followRedirects: input.followRedirects ?? saved?.followRedirects ?? MONITOR_DEFAULTS.followRedirects,
-      // One attempt: a test should report what happened, not wait through retries.
       maxRetries: 0,
       expectedStatusCodes: input.expectedStatusCodes !== undefined ? input.expectedStatusCodes : (saved?.expectedStatusCodes ?? null),
       assertions: input.assertions ?? saved?.assertions ?? [],
@@ -114,7 +98,6 @@ export async function testMonitorConfig(ctx: AppContext, input: MonitorTestInput
       request: ctx.httpRequest,
     },
   );
-  // Same "is it me or them?" verdict a real check gets (no history: test runs aren't stored).
   outcome.diagnosis = await diagnoseOutcome(ctx, { id: saved?.id ?? 0, url }, outcome);
   return outcome;
 }

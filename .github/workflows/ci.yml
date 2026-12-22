@@ -29,8 +29,6 @@ jobs:
           fi
 
   e2e:
-    # The dashboard in a real browser: sign-in, monitors, a failing check's
-    # explanation, creating a monitor, phone layout (e2e/*.spec.ts).
     name: Browser tests (Playwright)
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -53,8 +51,6 @@ jobs:
           retention-days: 7
 
   integration-postgres:
-    # The default test suite runs on PGlite; this job also runs it against a
-    # real PostgreSQL server to catch any driver/semantic differences.
     name: Tests + end-to-end demo on PostgreSQL
     runs-on: ubuntu-latest
     services:

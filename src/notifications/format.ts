@@ -1,16 +1,3 @@
-/**
- * Turns a neutral incident notification into the body each kind of channel
- * expects. Pure functions, so the exact output is unit-tested.
- *
- *  - webhook: the event JSON as-is (plus delivery metadata), for receivers
- *    you write yourself. Signed with HMAC.
- *  - slack:   Slack "incoming webhook" format ({ text, attachments }).
- *  - discord: Discord webhook format ({ content, embeds }).
- *
- * Text that originates from monitored systems (monitor names, error
- * messages) is escaped for the target's markup so it cannot forge mentions
- * (@everyone, <!channel>) or links in someone's chat.
- */
 export type ChannelKind = "webhook" | "slack" | "discord";
 export const CHANNEL_KINDS = ["webhook", "slack", "discord"] as const;
 
@@ -25,7 +12,6 @@ export interface NotificationPayload {
     errorMessage: string | null;
     httpStatus: number | null;
     latencyMs: number | null;
-    /** Absent in payloads queued before diagnosis existed. */
     diagnosis?: { verdict: string; summary: string } | null;
   };
 }
@@ -35,10 +21,10 @@ const GREEN = 0x12a150;
 const truncate = (s: string, max: number) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
 const humanize = (s: string) => s.replace(/_/g, " ");
 
-/** Slack treats &, < and > as control characters (<!channel>, <@U123>, <url|text>). */
+// & < > are control characters in Slack (<!channel>, <url|text>)
 export const escapeSlack = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-/** Neutralise Discord markdown and mentions (a zero-width space after @ breaks @everyone/@here). */
+// zero-width space after @ breaks @everyone/@here
 export const escapeDiscord = (s: string) => s.replace(/([\\*_~`|>\[\]()])/g, "\\$1").replace(/@/g, "@\u200b");
 
 function facts(p: NotificationPayload): [string, string][] {
@@ -86,7 +72,6 @@ export function formatSlack(p: NotificationPayload): object {
 export function formatDiscord(p: NotificationPayload): object {
   const opened = p.event === "incident.opened";
   return {
-    // No mentions are ever allowed to fire from alert content.
     allowed_mentions: { parse: [] },
     embeds: [
       {
@@ -100,7 +85,6 @@ export function formatDiscord(p: NotificationPayload): object {
   };
 }
 
-/** The request body for a delivery, as a JSON string. */
 export function formatDelivery(kind: ChannelKind, payload: NotificationPayload, meta: { deliveryId: number; sentAt: string }): string {
   if (kind === "slack") return JSON.stringify(formatSlack(payload));
   if (kind === "discord") return JSON.stringify(formatDiscord(payload));

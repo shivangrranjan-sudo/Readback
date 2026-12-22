@@ -1,8 +1,3 @@
-/**
- * Observation coverage: the worker heartbeat, recorded gaps, the "not running
- * right now" state, and how gaps show up in coverage, the dashboard, the
- * fleet timeline, the activity feed and incidents.
- */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -52,7 +47,7 @@ describe("observation gaps", () => {
     s = await startStack();
     const m = await s.call("POST", "/api/monitors", { name: "watched", url: `${s.demoUrl}/users/42`, intervalSeconds: 600 });
     monitorId = m.body.monitor.id;
-    // Pretend the monitor has existed for a day, so a gap within that day counts.
+    // make the monitor a day old so the gap counts
     await s.ctx.db.query("UPDATE monitors SET created_at = now() - interval '24 hours' WHERE id = $1", [monitorId]);
   });
   after(() => s.stop());
@@ -95,7 +90,6 @@ describe("observation gaps", () => {
     const since = new Date(cov.body.observer.watchingSince).getTime();
     assert.ok(Date.now() - since < 60_000, "watching again since just now");
 
-    // Everywhere the gap should be visible.
     const dash = await s.call("GET", "/api/dashboard");
     const card = dash.body.monitors.find((m: { id: number }) => m.id === monitorId);
     assert.ok(card.coverage24h < 88);
@@ -135,8 +129,8 @@ describe("observation gaps", () => {
   it("flags incidents that overlap a period nobody was watching", async () => {
     await recordHeartbeat(s.ctx.db);
     await setLastSeen("now() - interval '2 hours'");
-    await recordHeartbeat(s.ctx.db); // the worker came back...
-    s.demo.setScenario("http_500"); // ...and the first check fails
+    await recordHeartbeat(s.ctx.db);
+    s.demo.setScenario("http_500");
     try {
       const r = await s.call("POST", `/api/monitors/${monitorId}/check`);
       const incident = await s.call("GET", `/api/incidents/${r.body.incident.id}`);
@@ -157,7 +151,6 @@ describe("observation gaps", () => {
          VALUES ($1, 'scheduled', 'passed', now() - make_interval(secs => $2), now() - make_interval(secs => $2))`,
         [monitorId, hoursAgo * 3600],
       );
-    // Every 10 minutes, then a 9-hour night, then every 10 minutes again.
     for (const h of [12, 11.83, 11.67, 2.67, 2.5, 2.33]) await at(h);
     await s.ctx.db.exec(backfill);
     const gaps = await s.ctx.db.query<{ hours: number; source: string }>(

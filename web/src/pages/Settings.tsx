@@ -100,7 +100,7 @@ export function Notifications() {
     setErr(null);
     try {
       const r = await api<{ signingSecret: string }>("POST", "/api/notification-channels", { name, url, kind });
-      // Slack and Discord don't verify signatures, so there is nothing to store.
+      // slack and discord don't sign requests
       setSecret(kind === "webhook" ? r.signingSecret : null);
       toast(`Channel "${name}" added`);
       setName("");

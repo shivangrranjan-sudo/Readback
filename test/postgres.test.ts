@@ -1,10 +1,4 @@
-/**
- * Concurrency tests that need a real multi-connection PostgreSQL server
- * (PGlite is single-connection). Skipped unless TEST_DATABASE_URL is set; CI
- * runs them against a postgres:17 service container.
- *
- *   TEST_DATABASE_URL=postgres://user:pw@localhost:5432/db npm test
- */
+// Needs TEST_DATABASE_URL, since PGlite is single-connection.
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { createPgDatabase, type Database } from "../src/db/database.ts";

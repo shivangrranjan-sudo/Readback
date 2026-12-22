@@ -1,4 +1,3 @@
-/** Standalone worker process: scheduled checks + webhook delivery, no HTTP server. */
 import { bootstrap, onShutdown } from "./bootstrap.ts";
 import { startWorker } from "./worker/scheduler.ts";
 

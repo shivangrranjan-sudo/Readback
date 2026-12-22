@@ -53,7 +53,6 @@ export function MonitorForm({ id }: { id?: number }) {
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<CheckDetail | null>(null);
   const resultRef = useRef<HTMLElement>(null);
-  // On narrow screens the result sits above the form: bring it into view when it arrives.
   useEffect(() => {
     if (testResult && window.matchMedia("(max-width: 1240px)").matches) resultRef.current?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
   }, [testResult]);
@@ -91,7 +90,6 @@ export function MonitorForm({ id }: { id?: number }) {
 
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((prev) => ({ ...prev, [k]: v }));
 
-  /** The API request body for the current form state, or null (with an error shown) if the form's JSON is invalid. */
   const buildBody = (): Record<string, unknown> | null => {
     setError(null);
     let assertions: unknown, headers: unknown;
@@ -167,12 +165,11 @@ export function MonitorForm({ id }: { id?: number }) {
     }
   };
 
-  // Run the configuration once without saving. When editing, the server
-  // fills in whatever is set to "keep" (stored credentials, login step).
+  // when editing, the server fills in fields set to "keep"
   const test = async () => {
     const body = buildBody();
     if (!body) return;
-    // A test doesn't need a name yet; an empty one would fail validation.
+    // a test needs no name, but an empty one fails validation
     if (!String(body.name ?? "").trim()) delete body.name;
     setTesting(true);
     setTestResult(null);

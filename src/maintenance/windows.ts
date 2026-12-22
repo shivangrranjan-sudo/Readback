@@ -1,8 +1,3 @@
-/**
- * Maintenance windows: planned periods during which a monitor (or every
- * monitor, when monitor_id is NULL) is still checked, but results don't
- * drive incidents or alerts. See checkService for how they're applied.
- */
 import { z } from "zod";
 import type { AppContext } from "../context.ts";
 import type { Queryable } from "../db/database.ts";
@@ -29,7 +24,6 @@ export const windowCreateSchema = z
   })
   .strict();
 
-/** The window currently covering this monitor, if any. */
 export async function activeWindow(db: Queryable, monitorId: number): Promise<MaintenanceWindow | null> {
   const r = await db.query<MaintenanceWindow>(
     `SELECT ${COLUMNS} FROM maintenance_windows
@@ -78,11 +72,9 @@ export async function listWindows(
   return r.rows;
 }
 
-/** End a window now (keeps it in history). */
 export async function endWindow(ctx: AppContext, id: number): Promise<MaintenanceWindow> {
   const r = await ctx.db.query<MaintenanceWindow>(
-    // Ending an upcoming window cancels it: pull its start back so it stays a
-    // valid (ends > starts), already-finished interval in history.
+    // ending an upcoming window cancels it; pull start back so ends > starts
     `UPDATE maintenance_windows
         SET starts_at = LEAST(starts_at, now() - interval '1 millisecond'),
             ends_at = LEAST(ends_at, now())

@@ -1,30 +1,10 @@
-/**
- * Live updates for the dashboard over Server-Sent Events (SSE).
- *
- * GET /api/events keeps the response open and writes a small "change" event
- * whenever something the dashboard shows has changed, so pages refresh at
- * once instead of waiting for their next poll.
- *
- * How changes are detected: checks run in the worker, which may be a
- * different process (or machine) from the API, so an in-memory event bus
- * would miss them. Instead ONE cheap query per interval reads a few
- * high-water marks (newest check id, newest incident event, last monitor
- * edit...) and compares them with the previous reading. That works with any
- * number of API and worker processes, needs no extra infrastructure, and
- * costs the same whether 1 or 100 browsers are connected. The watcher only
- * runs while someone is listening.
- *
- * The event carries no data — just which areas changed. The browser then
- * re-fetches through the normal authenticated API, so nothing new is exposed.
- */
+// Polls a few high-water marks because checks run in the worker process, not here.
 import type { Request, Response } from "express";
 import type { AppContext } from "../context.ts";
 
 export interface EventHub {
   handler: (req: Request, res: Response) => void;
-  /** End all open streams (graceful shutdown). */
   close: () => void;
-  /** Take one reading now and notify listeners if anything changed (tests). */
   poll: () => Promise<void>;
   subscribers: () => number;
 }
@@ -74,10 +54,10 @@ export function createEventHub(ctx: AppContext, opts: { intervalMs?: number; hea
 
   const start = () => {
     if (timer) return;
-    last = null; // first reading after a quiet period is only a reference point
+    last = null;
     void poll();
     timer = setInterval(() => void poll(), intervalMs);
-    // Comment lines keep proxies and load balancers from closing an idle stream.
+    // keepalive so proxies don't close an idle stream
     heartbeat = setInterval(() => send(": keep-alive\n\n"), heartbeatMs);
     timer.unref();
     heartbeat.unref();

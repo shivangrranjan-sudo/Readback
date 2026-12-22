@@ -1,7 +1,3 @@
-/**
- * Environment-driven configuration, validated once at startup so a
- * misconfiguration fails fast with a clear message instead of at first use.
- */
 import { z } from "zod";
 import { parseKeyRing, type KeyRing } from "./security/secrets.ts";
 import { DEFAULT_PROBE_URLS } from "./monitoring/connectivity.ts";
@@ -28,7 +24,7 @@ const envSchema = z.object({
   CORS_ORIGIN: z.string().default(""),
   PUBLIC_STATUS_PAGE: bool.default(false),
   TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(10).default(0),
-  // Unset: the defaults. "none" (or empty): no reference-site checks.
+  // Unset: defaults. "none" or empty: disabled.
   CONNECTIVITY_PROBE_URLS: z.string().optional(),
   HOLD_ALERTS_WHEN_LOCAL: bool.default(false),
 });
@@ -52,9 +48,7 @@ export interface AppConfig {
   corsOrigin: string;
   publicStatusPage: boolean;
   trustProxyHops: number;
-  /** Reference sites for "is it me or them?" (empty = disabled). */
   connectivityProbeUrls: string[];
-  /** Failures blamed on our own connection don't open incidents (default off). */
   holdAlertsWhenLocal: boolean;
 }
 
@@ -84,7 +78,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   }
   const e = parsed.data;
   if (e.NODE_ENV === "production" && e.SSRF_ALLOWED_HOSTS.length > 0) {
-    // Not fatal — someone may genuinely need it — but it must be a conscious choice.
     console.warn("WARNING: SSRF_ALLOWED_HOSTS is set in production; these hosts bypass private-address protection.");
   }
   return {

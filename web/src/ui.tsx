@@ -1,7 +1,3 @@
-/**
- * Shared layout primitives used by every page, so headers, figures and
- * empty states look and behave the same everywhere.
- */
 import type { ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 
@@ -15,9 +11,7 @@ export function PageHeader({
   title: ReactNode;
   description?: ReactNode;
   actions?: ReactNode;
-  /** Breadcrumb trail: [label, href] pairs leading to this page. */
   crumbs?: [string, string][];
-  /** Shown next to the title (e.g. a status badge). */
   status?: ReactNode;
 }) {
   return (
@@ -51,7 +45,6 @@ export interface Fact {
   tone?: "critical" | "warning";
 }
 
-/** A quiet row of figures separated by hairlines. */
 export function Facts({ items }: { items: Fact[] }) {
   return (
     <dl className="facts">
@@ -79,13 +72,6 @@ export function EmptyState({ art, title, children, actions }: { art?: ReactNode;
   );
 }
 
-/* --------------------------------------------------------------------------
-   Illustrations. Drawn from the product's own vocabulary: a JSON response
-   document, a schema diff, a heartbeat line. They use currentColor and the
-   theme's tokens, so they work in light and dark without separate assets.
-   -------------------------------------------------------------------------- */
-
-/** A response document where one field was renamed: the problem Readback catches. */
 export function ContractArt({ width = 220 }: { width?: number }) {
   const line = (y: number, w: number, x = 34, tone = "var(--border-strong)") => <rect x={x} y={y} width={w} height="6" rx="3" fill={tone} />;
   return (
@@ -99,7 +85,6 @@ export function ContractArt({ width = 220 }: { width?: number }) {
       {line(42, 10, 30, "var(--text-muted)")}
       {line(56, 48)}{line(56, 62, 88)}
       {line(70, 40)}{line(70, 50, 80)}
-      {/* the renamed field: removed (red) and added (green) */}
       <rect x="26" y="81" width="168" height="12" rx="3" fill="color-mix(in srgb, var(--critical) 12%, transparent)" />
       <rect x="30" y="84" width="4" height="6" rx="1" fill="var(--critical)" />
       {line(84, 30, 40, "var(--critical)")}{line(84, 64, 76, "color-mix(in srgb, var(--critical) 45%, transparent)")}
@@ -111,7 +96,6 @@ export function ContractArt({ width = 220 }: { width?: number }) {
   );
 }
 
-/** A flat, steady heartbeat: nothing is wrong. */
 export function QuietArt({ width = 200 }: { width?: number }) {
   return (
     <svg width={width} viewBox="0 0 200 80" fill="none">
@@ -123,7 +107,6 @@ export function QuietArt({ width = 200 }: { width?: number }) {
   );
 }
 
-/** A stack of specification sheets. */
 export function SpecArt({ width = 180 }: { width?: number }) {
   return (
     <svg width={width} viewBox="0 0 180 110" fill="none">

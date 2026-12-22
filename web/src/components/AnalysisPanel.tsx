@@ -2,12 +2,6 @@ import { useState } from "react";
 import { api, ApiError, type IncidentAnalysisRecord } from "../api.ts";
 import { fmtTime, useData } from "../lib.tsx";
 
-/**
- * AI-assisted incident analysis. Advisory only: facts are shown with the
- * check ids they cite (clickable), hypotheses are visually separate and
- * labelled with confidence, and anything the grounding validator removed is
- * listed openly.
- */
 export function AnalysisPanel({ incidentId, onSelectCheck }: { incidentId: number; onSelectCheck: (id: number) => void }) {
   const [data, , reload] = useData(
     () =>

@@ -1,17 +1,3 @@
-/**
- * AI-assisted incident analysis: schema, grounding validation and the
- * analyzer interface.
- *
- * The LLM never decides anything: incident state and contract validity are
- * computed deterministically elsewhere. The model only *explains* evidence,
- * and its output is checked before it is stored:
- *  - every observed fact must cite at least one check id from the evidence;
- *  - cited ids must exist in the evidence (no invented checks);
- *  - JSON paths ("$.user.email") and HTTP status codes mentioned in a fact
- *    must appear in the evidence.
- * Facts failing a check are moved out of the accepted output and recorded as
- * grounding violations, so a reader never sees an unsupported "fact".
- */
 import { z } from "zod";
 import { citableCheckIds, type IncidentEvidence } from "./evidence.ts";
 
@@ -52,7 +38,6 @@ export interface AnalyzerResult {
   usage?: { inputTokens: number; outputTokens: number };
 }
 
-/** Anything that can turn evidence into an analysis (an LLM client, or a fake in tests). */
 export interface IncidentAnalyzer {
   analyze(evidence: IncidentEvidence): Promise<AnalyzerResult>;
 }
@@ -74,7 +59,6 @@ Rules:
 const PATH_RE = /\$(?:\.[A-Za-z_][\w-]*|\[(?:\d+|\*)\])+/g;
 const STATUS_RE = /\b(?:HTTP|status)\s*(?:code\s*)?([1-5]\d\d)\b/gi;
 
-/** Validate citations and claims against the evidence; return the accepted analysis and a report. */
 export function groundAnalysis(analysis: IncidentAnalysis, evidence: IncidentEvidence): { accepted: IncidentAnalysis; report: GroundingReport } {
   const ids = citableCheckIds(evidence);
   const allChecks = [...evidence.checks, ...(evidence.lastHealthyCheck ? [evidence.lastHealthyCheck] : [])];

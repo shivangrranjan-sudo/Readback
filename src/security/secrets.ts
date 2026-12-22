@@ -1,19 +1,4 @@
-/**
- * Credential encryption at rest.
- *
- * - AES-256-GCM (authenticated encryption: tampering is detected on decrypt).
- * - A fresh random 96-bit IV per encryption.
- * - A key *ring*: every ciphertext records the id of the key that produced it,
- *   so keys can be rotated — new writes use the first (active) key while older
- *   ciphertexts remain decryptable until re-encrypted.
- * - "Associated data" binds a ciphertext to its purpose, so a blob copied from
- *   one context (e.g. a webhook signing secret) can't be replayed in another.
- *
- * Keys come from the environment (CREDENTIALS_ENCRYPTION_KEYS), never from the
- * database, so a database dump alone does not reveal secrets.
- *
- * Envelope format:  v1:<keyId>:<iv b64url>:<tag b64url>:<ciphertext b64url>
- */
+// AES-256-GCM envelope: v1:<keyId>:<iv>:<tag>:<ciphertext>, base64url parts.
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 
 export interface KeyRing {
@@ -23,7 +8,7 @@ export interface KeyRing {
 
 export class SecretsError extends Error {}
 
-/** Parse "id1:base64key,id2:base64key" — the first entry is the active key. */
+// first entry is the active key
 export function parseKeyRing(spec: string): KeyRing {
   const keys = new Map<string, Buffer>();
   let activeKeyId: string | null = null;
@@ -73,7 +58,6 @@ export function decryptSecret(ring: KeyRing, envelope: string, purpose: string):
   }
 }
 
-/** Which key encrypted this envelope (for rotation tooling). */
 export function envelopeKeyId(envelope: string): string | null {
   const parts = envelope.split(":");
   return parts.length === 5 && parts[0] === "v1" ? parts[1]! : null;

@@ -1,13 +1,4 @@
-/**
- * Browser tests for the dashboard (e2e/). They run against a real Readback
- * with a seeded in-memory database (e2e/server.ts) and the built dashboard.
- *
- *   cd web && npm run build && cd ..
- *   npm run test:e2e
- *
- * Locally they use the installed Google Chrome (no browser download); CI
- * installs Playwright's Chromium instead.
- */
+// Needs a built dashboard: cd web && npm run build
 import { defineConfig, devices } from "@playwright/test";
 
 const PORT = Number(process.env.E2E_PORT ?? 3997);

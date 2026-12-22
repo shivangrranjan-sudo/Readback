@@ -141,7 +141,6 @@ describe("HTTP client against a local server", () => {
     );
   });
 
-  // ---- full check pipeline over the network
   const target = (path: string, over: Partial<CheckTarget> = {}): CheckTarget => ({
     url: base + path, method: "GET", headers: {}, requestBody: null, timeoutMs: 1000, followRedirects: false,
     maxRetries: 0, expectedStatusCodes: null, assertions: [], driftDetection: false, schemaIgnorePaths: [], ...over,

@@ -21,7 +21,6 @@ export function specRoutes(ctx: AppContext): Router {
   const r = Router();
   const createSchema = z.object({
     name: z.string().trim().min(1).max(200),
-    /** The spec itself: a JSON object, or a JSON/YAML string. */
     document: z.union([z.string().min(1).max(2_000_000), z.record(z.string(), z.unknown())]),
   });
 
@@ -30,11 +29,9 @@ export function specRoutes(ctx: AppContext): Router {
     res.status(201).json({ spec: await createSpec(ctx, parseBody(createSchema, req.body)) });
   });
   r.get("/specs/:id", async (req, res) => res.json({ spec: await getSpec(ctx, parseId(req.params.id)) }));
-  // Compare with another stored version...
   r.get("/specs/:id/compare/:otherId", async (req, res) => {
     res.json(await compareSpecs(ctx, parseId(req.params.id), { specId: parseId(req.params.otherId, "spec id") }));
   });
-  // ...or with a candidate document that hasn't been uploaded yet.
   r.post("/specs/:id/compare", async (req, res) => {
     const { document } = parseBody(z.object({ document: createSchema.shape.document }).strict(), req.body);
     res.json(await compareSpecs(ctx, parseId(req.params.id), { document }));
@@ -64,7 +61,6 @@ export function incidentRoutes(ctx: AppContext): Router {
     });
   });
   r.get("/incidents/:id", async (req, res) => res.json(await getIncidentDetail(ctx.db, parseId(req.params.id))));
-  // AI-assisted analysis (advisory; disabled unless configured).
   r.get("/incidents/:id/analysis", async (req, res) => {
     const id = parseId(req.params.id);
     await getIncidentDetail(ctx.db, id); // 404 if missing

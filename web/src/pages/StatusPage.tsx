@@ -35,7 +35,6 @@ const OVERALL_LABEL: Record<PublicState, string> = {
   unknown: "No data yet",
 };
 
-/** Same icon + label + color rule as the rest of the dashboard: never color alone. */
 function StateBadge({ state, label }: { state: PublicState; label?: string }) {
   const cls = state === "operational" ? "passed" : state === "down" ? "failed" : state === "unknown" ? "unknown" : "degraded";
   const icon =
@@ -60,7 +59,6 @@ async function loadStatus(): Promise<StatusData> {
   return res.json();
 }
 
-/** Public, read-only status page. Needs no sign-in and shows no configuration. */
 export function StatusPage() {
   const data = useStatus();
   return (
@@ -118,7 +116,7 @@ export function StatusPage() {
   );
 }
 
-/** Plain 30s polling: the live stream needs an API token, which visitors don't have. */
+// plain polling: the live stream needs a token
 function useStatus(): { value: StatusData | null; error: Error | null } {
   const [state, setState] = useState<{ value: StatusData | null; error: Error | null }>({ value: null, error: null });
   useEffect(() => {
@@ -126,7 +124,6 @@ function useStatus(): { value: StatusData | null; error: Error | null } {
     const load = () =>
       loadStatus().then(
         (value) => active && setState({ value, error: null }),
-        // Keep showing the last good data if a refresh fails.
         (error: Error) => active && setState((prev) => ({ value: prev.value, error })),
       );
     void load();

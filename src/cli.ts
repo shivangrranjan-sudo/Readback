@@ -1,4 +1,3 @@
-/** Executable entry point for the CI command-line tool. See src/cli/run.ts. */
 import { readFileSync, writeFileSync } from "node:fs";
 import { EXIT_USAGE, runCli } from "./cli/run.ts";
 

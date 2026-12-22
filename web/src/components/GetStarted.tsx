@@ -12,11 +12,6 @@ function readDismissed(): boolean {
   }
 }
 
-/**
- * A short setup checklist that replaces empty space on a new installation.
- * Each step ticks itself off from real data; the card disappears once every
- * step is done, or when the user dismisses it.
- */
 export function GetStarted({ monitorCount, anyChecked }: { monitorCount: number; anyChecked: boolean }) {
   const [dismissed, setDismissed] = useState(readDismissed);
   const [specs] = useData(() => api<{ specs: unknown[] }>("GET", "/api/specs"), []);

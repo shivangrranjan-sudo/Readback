@@ -26,9 +26,7 @@ import {
 } from "./monitorInput.ts";
 import type { SetupStepPublic, SetupStepRuntime, SetupStepSecret } from "../monitoring/setupStep.ts";
 
-// Encryption purposes are bound into every stored ciphertext as associated data,
-// so they are permanent format identifiers (they predate the Readback name).
-// Changing one makes every secret already stored with it undecryptable.
+// Bound into stored ciphertexts as associated data. Renaming breaks existing secrets.
 export const AUTH_PURPOSE = "contractpulse:monitor-auth";
 export const SETUP_PURPOSE = "contractpulse:monitor-setup-step";
 const DNS_PRECHECK_TIMEOUT_MS = 3000;
@@ -50,7 +48,6 @@ export interface Monitor {
   consumedPaths: string[];
   setupStep: SetupStepPublic | null;
   setupSecretEncrypted: string | null;
-  /** Latest Deprecation/Sunset announcement from the API's response headers. */
   deprecation: DeprecationNotice | null;
   baselineSamples: number;
   intervalSeconds: number;
@@ -147,7 +144,6 @@ export function mapMonitor(r: MonitorRow): Monitor {
   };
 }
 
-/** API representation: never includes secret material. */
 export function publicMonitor(m: Monitor) {
   const { authEncrypted: _omit, setupSecretEncrypted: _omit2, ...rest } = m;
   return {
@@ -174,12 +170,6 @@ export function decryptAuthHeaders(ctx: AppContext, m: Monitor): Record<string, 
   return authHeadersOf(secret);
 }
 
-/**
- * Early, user-friendly destination check at configuration time. The
- * authoritative enforcement happens at connect time in the HTTP client (DNS
- * answers can change), but rejecting obviously-internal targets here gives
- * immediate feedback.
- */
 export async function checkDestination(ctx: AppContext, rawUrl: string): Promise<string> {
   let url: URL;
   try {
@@ -192,8 +182,7 @@ export async function checkDestination(ctx: AppContext, rawUrl: string): Promise
   const host = url.hostname.replace(/^\[|\]$/g, "");
   if (!isAllowListed(ctx.policy, host, port) && !/^[\d.]+$|:/.test(host)) {
     try {
-      // Bounded: a hanging resolver must not hang the API request. A timeout
-      // is treated like any DNS failure (connect-time enforcement still applies).
+      // bounded so a hanging resolver can't hang the request
       let timer: NodeJS.Timeout | undefined;
       const addrs = await Promise.race([
         dns.lookup(host, { all: true }),
@@ -207,7 +196,7 @@ export async function checkDestination(ctx: AppContext, rawUrl: string): Promise
       }
     } catch (err) {
       if (err instanceof BlockedDestinationError) throw badRequest(err.message);
-      // DNS failure is not a configuration error — the monitor will report it.
+      // DNS failure isn't a config error, the monitor will report it
     }
   }
   return url.toString();
@@ -227,7 +216,6 @@ export function prepareHeaders(headers: Record<string, string>, isJsonBody: bool
   return out;
 }
 
-/** Split a setup step into its stored public part and encrypted secret part. */
 async function prepareSetupStep(ctx: AppContext, step: SetupStepInput): Promise<{ publicPart: SetupStepPublic; encrypted: string }> {
   let body: ReturnType<typeof serialiseBody>;
   try {
@@ -245,7 +233,6 @@ async function prepareSetupStep(ctx: AppContext, step: SetupStepInput): Promise<
   return { publicPart, encrypted: encryptSecret(ctx.keyRing, JSON.stringify(secret), SETUP_PURPOSE) };
 }
 
-/** Decrypt a monitor's setup step for execution (in memory only). */
 export function decryptSetupStep(ctx: AppContext, m: Monitor): SetupStepRuntime | null {
   if (!m.setupStep || !m.setupSecretEncrypted) return null;
   const secret = JSON.parse(decryptSecret(ctx.keyRing, m.setupSecretEncrypted, SETUP_PURPOSE)) as SetupStepSecret;
@@ -302,9 +289,7 @@ export async function updateMonitor(ctx: AppContext, id: number, patch: MonitorP
   if (patch.method !== undefined) set("method", patch.method);
   if (patch.body !== undefined || patch.headers !== undefined) {
     const current = await getMonitor(ctx.db, id);
-    // When only the headers change, the stored body keeps its nature: if it
-    // was sent as JSON before (content-type added automatically at creation),
-    // it must still be sent as JSON afterwards.
+    // keep sending the body as JSON if it was JSON before
     let body: ReturnType<typeof serialiseBody> = {
       body: current.requestBody,
       isJson: current.requestBody !== null && /^application\/json\b/i.test(current.headers["content-type"] ?? ""),
@@ -342,9 +327,7 @@ export async function updateMonitor(ctx: AppContext, id: number, patch: MonitorP
   if (patch.baselineSamples !== undefined) set("baseline_samples", patch.baselineSamples);
   if (patch.intervalSeconds !== undefined) {
     set("interval_seconds", patch.intervalSeconds);
-    // Take effect now rather than after the old interval runs out: the next
-    // run is never later than one new interval from now. (Skipped when the
-    // monitor is being re-enabled, which already makes it due immediately.)
+    // apply the new interval now instead of waiting out the old one
     if (patch.enabled !== true) {
       params.push(patch.intervalSeconds);
       sets.push(`next_run_at = LEAST(next_run_at, now() + make_interval(secs => $${params.length}::int))`);
@@ -357,7 +340,6 @@ export async function updateMonitor(ctx: AppContext, id: number, patch: MonitorP
   if (patch.recoveryThreshold !== undefined) set("recovery_threshold", patch.recoveryThreshold);
   if (patch.enabled !== undefined) {
     set("enabled", patch.enabled);
-    // Re-enabling a monitor makes it due immediately.
     if (patch.enabled) sets.push("next_run_at = now()");
   }
 
@@ -374,7 +356,6 @@ export async function deleteMonitor(ctx: AppContext, id: number): Promise<void> 
   if (r.rowCount === 0) throw notFound("Monitor");
 }
 
-/** Reset the latency baseline window (e.g. after an intentional performance change). */
 export async function resetLatencyBaseline(ctx: AppContext, id: number): Promise<Monitor> {
   const r = await ctx.db.query<MonitorRow>(
     "UPDATE monitors SET latency_baseline_since = now(), updated_at = now() WHERE id = $1 RETURNING *",

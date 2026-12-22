@@ -1,10 +1,4 @@
 /// <reference lib="dom" />
-/**
- * The core dashboard flows in a real browser. Assertions are about what a
- * person sees and does, not about pixels, so they don't break on a font
- * update but do catch the layout bugs we fixed by eye before (a method name
- * split across lines, times without a day, a hidden notice).
- */
 import { expect, signIn, test } from "./fixtures.ts";
 
 test.describe("dashboard", () => {
@@ -14,9 +8,7 @@ test.describe("dashboard", () => {
     for (const name of ["Users API", "Orders API", "Legacy profile API"]) {
       await expect(page.locator(".monitor-row", { hasText: name })).toBeVisible();
     }
-    // The failing monitor's incident is the headline, and it sorts first.
     await expect(page.locator(".monitor-row").first()).toContainText("Orders API");
-    // Only the deprecated monitor carries a sunset tag.
     await expect(page.locator(".monitor-row", { hasText: "Legacy profile API" }).getByText(/Sunset in \d+ days/)).toBeVisible();
     await expect(page.locator(".monitor-row", { hasText: "Users API" }).getByText(/Sunset/)).toHaveCount(0);
   });
@@ -34,7 +26,6 @@ test.describe("dashboard", () => {
     const notice = page.getByRole("status").filter({ hasText: "Readback wasn't watching" });
     await expect(notice).toBeVisible();
     await expect(notice).toContainText("for 3h");
-    // It must not cover the page's own buttons.
     const box = await notice.boundingBox();
     const button = await page.getByRole("link", { name: "New monitor" }).boundingBox();
     expect(box!.y).toBeGreaterThan(button!.y + button!.height);
@@ -49,7 +40,7 @@ test.describe("dashboard", () => {
     await signIn(page);
     await page.getByRole("radio", { name: "24h" }).click();
     await expect(page.locator(".lane-svg rect[fill^='url']").first()).toBeVisible();
-    // The row listens for the pointer (the drawn ticks don't), so move the mouse over a tick's position.
+    // only the row takes pointer events, so hover at a tick's position
     const tick = (await page.locator(".lane-svg rect:not([fill^='url'])").last().boundingBox())!;
     await page.mouse.move(tick.x + tick.width / 2, tick.y + tick.height / 2);
     await expect(page.locator(".timeline-tip")).toContainText(/(Today|Yesterday), /);
@@ -75,7 +66,6 @@ test.describe("dashboard", () => {
     await expect(page.getByLabel("Likely cause")).toContainText("HTTP 500");
     const bar = page.locator(".phase-bar");
     await expect(bar).toBeVisible();
-    // Pointing at a segment highlights its row in the legend.
     await bar.locator(".seg.wait").hover();
     await expect(page.locator(".phase-legend .active")).toContainText("Their server");
   });

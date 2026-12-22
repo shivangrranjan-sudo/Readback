@@ -1,21 +1,9 @@
-/**
- * "While you were away": shown once, top-right, when you open Readback after
- * a period it wasn't running (the laptop slept, the stack was stopped).
- *
- * Results on every page only cover the time Readback was watching, so the
- * first thing to know on coming back is whether there is a hole in them.
- * Unlike a toast it stays until dismissed, because it needs reading; and it
- * appears only for gaps you haven't seen yet (remembered in this browser).
- * An ongoing gap is not shown here: the "isn't checking right now" banner on
- * the Monitors page covers that.
- */
 import { useEffect, useState } from "react";
 import { EyeOff, X } from "lucide-react";
 import { api, type CoverageReport, type ObservationGap } from "../api.ts";
 import { spanText, timeRange } from "../lib.tsx";
 
 const SEEN_KEY = "readback.seenGapId";
-/** Without a remembered gap (first visit in this browser), only recent ones are news. */
 const FIRST_VISIT_WINDOW_MS = 24 * 3_600_000;
 
 function readSeen(): number | null {

@@ -1,7 +1,7 @@
 import { createDemoApp } from "./app.ts";
 
 const port = Number(process.env.DEMO_PORT ?? 4000);
-// Bind to localhost by default; Docker sets DEMO_HOST=0.0.0.0 on its private network.
+// Docker sets DEMO_HOST=0.0.0.0
 const host = process.env.DEMO_HOST ?? "127.0.0.1";
 const { app } = createDemoApp();
 

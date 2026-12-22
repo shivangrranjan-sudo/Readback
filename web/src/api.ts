@@ -1,5 +1,3 @@
-/** Minimal typed client for the Readback REST API. */
-
 const TOKEN_KEY = "readback.apiToken";
 
 export function getToken(): string | null {
@@ -22,7 +20,6 @@ export function setToken(token: string | null): void {
 export class ApiError extends Error {
   status: number;
   details: unknown;
-  /** The parsed response body, when the server sent one. */
   body: unknown;
   constructor(status: number, message: string, details?: unknown, body?: unknown) {
     super(message);
@@ -33,7 +30,6 @@ export class ApiError extends Error {
 }
 
 const listeners = new Set<() => void>();
-/** Notified when the server rejects our token. */
 export const onUnauthorized = (fn: () => void) => {
   listeners.add(fn);
   return () => {
@@ -41,11 +37,7 @@ export const onUnauthorized = (fn: () => void) => {
   };
 };
 
-/**
- * Identical GETs that are already in flight share one request. When a live
- * update arrives, the sidebar, the page and the activity feed may all reload
- * the same endpoint at the same moment; this keeps that to one round trip.
- */
+// identical in-flight GETs share one request
 const inflight = new Map<string, Promise<unknown>>();
 
 export function api<T = any>(method: string, path: string, body?: unknown, token = getToken()): Promise<T> {
@@ -83,8 +75,6 @@ async function request<T>(method: string, path: string, body: unknown, token: st
   return data as T;
 }
 
-// ---- shared types (subset of what the API returns)
-
 export type CheckStatus = "passed" | "degraded" | "failed";
 
 export interface DashboardMonitor {
@@ -103,17 +93,12 @@ export interface DashboardMonitor {
   baselineStatus: "learning" | "active" | null;
   inMaintenance: boolean;
   recentStatuses: CheckStatus[];
-  /** Latency of the same checks as recentStatuses (null = no response). */
   recentLatencies: (number | null)[];
   nextRunAt: string;
-  /** Judged checks in the last 24 hours (maintenance excluded). */
   checks24h: number;
   uptime24h: number | null;
-  /** Share of the last 24 h Readback was running (null: monitor is brand new). */
   coverage24h: number | null;
-  /** Scheduled checks that didn't happen in the last 24 h because Readback wasn't running. */
   missedChecks24h: number;
-  /** A Deprecation/Sunset announcement from the API's response headers. */
   deprecation: DeprecationNotice | null;
 }
 
@@ -124,7 +109,6 @@ export interface DeprecationNotice {
   link: string | null;
 }
 
-/** A field that started arriving null or empty (counts only, never values). */
 export interface ValueDrift {
   id: number;
   path: string;
@@ -138,15 +122,12 @@ export interface ValueDrift {
   resolvedAt: string | null;
 }
 
-/** A period when no worker was running, so nothing was checked. */
 export interface ObservationGap {
-  /** Null for the ongoing gap (not running right now). */
   id: number | null;
   startedAt: string;
   endedAt: string | null;
   source: "heartbeat" | "check_history";
   durationSeconds: number;
-  /** Scheduled checks this gap cost, across monitors (coverage report only). */
   missedChecks?: number;
 }
 
@@ -178,7 +159,6 @@ export type Evidence = "strong" | "moderate" | "weak";
 
 export interface Diagnosis {
   verdict: Verdict;
-  /** How much the evidence supports the verdict (absent on diagnoses stored before it existed). */
   evidence?: Evidence;
   summary: string;
   reasons: string[];
@@ -255,7 +235,6 @@ export interface CheckSummary {
   startedAt: string;
   attempts: number;
   inMaintenance?: boolean;
-  /** "Is it me or them?" verdict for bad checks, and how strong its evidence is. */
   verdict?: Verdict | null;
   evidence?: Evidence | null;
   contractIssueCount?: number;
@@ -285,7 +264,6 @@ export interface CheckDetail extends CheckSummary {
   latency: { anomalous: boolean; reason: string; thresholdMs: number | null } | null;
   timings?: PhaseTimings | null;
   diagnosis?: Diagnosis | null;
-  /** Results of the checks just before and after this one (null: none). */
   previousStatus?: CheckStatus | null;
   nextStatus?: CheckStatus | null;
 }
@@ -343,7 +321,6 @@ export interface Spec {
   operations?: { method: string; path: string; operationId: string | null; summary: string | null }[];
 }
 
-/** Fetch a text endpoint (e.g. /metrics) with the API token. */
 export async function apiText(path: string): Promise<string> {
   const res = await fetch(path, { headers: { authorization: `Bearer ${getToken() ?? ""}` } });
   if (res.status === 401) {

@@ -1,8 +1,3 @@
-/**
- * API server entry point. By default the background worker runs in the same
- * process (RUN_WORKER=true); in Docker Compose the worker runs as its own
- * service and the API sets RUN_WORKER=false.
- */
 import path from "node:path";
 import { bootstrap, onShutdown, PROJECT_ROOT } from "./bootstrap.ts";
 import { createApp } from "./http/app.ts";
@@ -27,11 +22,9 @@ const worker = config.runWorker
   : null;
 
 onShutdown(async () => {
-  // close() stops accepting connections but waits for open ones. Idle
-  // keep-alive sockets would hold it open indefinitely, so drop those now and
-  // anything still busy after a grace period.
+  // Drop idle keep-alive sockets or close() would wait on them forever.
   const closed = new Promise<void>((resolve) => server.close(() => resolve()));
-  (app.locals.closeStreams as () => void)(); // end live-update streams so they don't hold the server open
+  (app.locals.closeStreams as () => void)();
   server.closeIdleConnections();
   const force = setTimeout(() => server.closeAllConnections(), 10_000);
   await closed;

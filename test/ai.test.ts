@@ -10,7 +10,6 @@ import { startStack } from "./helpers.ts";
 
 type Stack = Awaited<ReturnType<typeof startStack>>;
 
-/** Open an incident on a monitor using a demo scenario; returns the incident id. */
 async function incidentFor(s: Stack, scenario: Parameters<Stack["demo"]["setScenario"]>[0], body: Record<string, unknown>) {
   const m = await s.call("POST", "/api/monitors", { maxRetries: 0, ...body });
   assert.equal(m.status, 201, JSON.stringify(m.body));
@@ -58,8 +57,6 @@ describe("AI evidence is structural and sanitised", () => {
     assert.ok(!JSON.stringify(ev).includes("Alex"));
   });
 });
-
-// ------------------------------------------------------------ grounding
 
 const evidence: IncidentEvidence = {
   incident: { id: 1, category: "contract_violation", title: "t", status: "open", openedAt: "", resolvedAt: null, failureCount: 2 },
@@ -114,8 +111,6 @@ describe("grounding validator", () => {
   });
 });
 
-// ------------------------------------------------------------ service + API
-
 describe("analysis API", () => {
   let s: Stack;
   let calls = 0;
@@ -168,8 +163,6 @@ describe("analysis API", () => {
     assert.equal(err.body.error.code, "ai_unavailable");
   });
 });
-
-// ------------------------------------------------------------ provider adapter
 
 describe("Anthropic analyzer (HTTP stubbed)", () => {
   const output: IncidentAnalysis = analysis([{ statement: "Check 11 failed", checkIds: [11] }]);

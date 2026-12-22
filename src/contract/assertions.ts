@@ -1,9 +1,3 @@
-/**
- * User-defined assertions: per-monitor expectations evaluated against each
- * check's response. Assertions are data (stored as JSON on the monitor), so
- * their shape is validated with zod when a monitor is created or updated, and
- * evaluation is a pure function — easy to unit test and reason about.
- */
 import { z } from "zod";
 import { parsePath, resolvePath } from "./path.ts";
 import { jsonTypeOf, preview } from "./jsonTypes.ts";
@@ -52,7 +46,6 @@ const latencyAssertion = z.object({
   expected: z.number().int().positive().max(600_000),
 });
 
-/** Accepts the legacy `{path, operator, expected}` form by defaulting target to "body". */
 export const assertionSchema = z.preprocess(
   (raw) => (raw && typeof raw === "object" && !Array.isArray(raw) && !("target" in raw) ? { ...raw, target: "body" } : raw),
   z.union([bodyAssertion, statusAssertion, headerAssertion, latencyAssertion]),
@@ -64,9 +57,7 @@ export type Assertion = z.infer<typeof assertionSchema>;
 
 export interface AssertionContext {
   status: number;
-  /** Lower-cased header names. */
   headers: Record<string, string>;
-  /** Parsed JSON body; undefined when the response had no JSON body. */
   body: unknown;
   latencyMs: number;
 }
@@ -74,13 +65,11 @@ export interface AssertionContext {
 export interface AssertionResult {
   index: number;
   target: Assertion["target"];
-  /** Human-readable summary, e.g. "$.user.id type number". */
   description: string;
   operator: string;
   expected: unknown;
   actual: unknown;
   passed: boolean;
-  /** Present on failure. */
   message: string | null;
 }
 
@@ -166,10 +155,6 @@ function describeBody(a: BodyAssertion): string {
   return "expected" in a ? `${path} ${a.operator} ${preview(a.expected)}` : `${path} ${a.operator}`;
 }
 
-/**
- * Check one resolved value. Returns null on success or a failure message
- * (without the path prefix) on failure.
- */
 function checkValue(a: BodyAssertion, found: boolean, value: unknown): string | null {
   if (a.operator === "notExists") return found ? `expected property to be absent, received ${preview(value)}` : null;
   if (!found) return "required property missing";
@@ -218,9 +203,7 @@ function evaluateBody(a: BodyAssertion, index: number, body: unknown): Assertion
   }
 
   const matches = resolvePath(body, parsePath(a.path));
-  // A wildcard over an empty array matches nothing. We treat that as a failure
-  // for every operator except notExists: an assertion that silently checks
-  // nothing is a false negative waiting to happen.
+  // Empty wildcard matches fail every operator except notExists.
   if (matches.length === 0) {
     const passed = a.operator === "notExists";
     return result(index, a, description, null, passed, `${description}: path matched no values`);
@@ -242,7 +225,6 @@ function evaluateBody(a: BodyAssertion, index: number, body: unknown): Assertion
   return result(index, a, description, failures[0]!.actual, false, shown.join("; ") + more);
 }
 
-/** What we store as "actual": a type name for type checks, otherwise a bounded value. */
 function summarizeActual(a: BodyAssertion, found: boolean, value: unknown): unknown {
   if (!found) return null;
   if (a.operator === "type") return jsonTypeOf(value);

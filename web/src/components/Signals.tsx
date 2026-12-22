@@ -1,9 +1,3 @@
-/**
- * Quiet signals from an API that aren't failures:
- *  - a Deprecation/Sunset announcement in its response headers;
- *  - value changes: a field that started arriving null or empty.
- * Each renders nothing unless there is something to say.
- */
 import { api, type DeprecationNotice, type ValueDrift } from "../api.ts";
 import { fmtTime, timeAgo, useData } from "../lib.tsx";
 
@@ -15,7 +9,6 @@ function daysLeft(n: DeprecationNotice): number | null {
 
 const longDate = (iso: string) => new Date(iso).toLocaleDateString([], { day: "numeric", month: "long", year: "numeric" });
 
-/** For lists: "Sunset in 43 days", "Sunset passed" or "Deprecated". */
 export function SunsetTag({ notice }: { notice: DeprecationNotice | null | undefined }) {
   if (!notice) return null;
   const days = daysLeft(notice);
@@ -24,7 +17,6 @@ export function SunsetTag({ notice }: { notice: DeprecationNotice | null | undef
   return <span className={`pill ${tone}`} title={describe(notice)}>{text}</span>;
 }
 
-/** "It stops working on 1 January 2027, in 48 days." and the like. */
 function whenText(n: DeprecationNotice): string {
   const days = daysLeft(n);
   if (days === null) return "No shutdown date was given.";
@@ -37,7 +29,6 @@ function describe(n: DeprecationNotice): string {
   return `${head} ${whenText(n)}`;
 }
 
-/** For a monitor's page: what was announced and where to read more. */
 export function DeprecationNoticeBox({ notice }: { notice: DeprecationNotice | null | undefined }) {
   if (!notice) return null;
   const days = daysLeft(notice);
@@ -53,7 +44,6 @@ export function DeprecationNoticeBox({ notice }: { notice: DeprecationNotice | n
 const KIND_TEXT: Record<ValueDrift["kind"], string> = { became_null: "arrives null", became_empty: "arrives empty" };
 const pct = (r: number) => `${Math.round(r * 100)}%`;
 
-/** The monitor's value changes; nothing at all when there are none. */
 export function ValueChanges({ monitorId }: { monitorId: number }) {
   const [data] = useData(() => api<{ valueDrifts: ValueDrift[] }>("GET", `/api/monitors/${monitorId}/value-drifts`), [monitorId], 30000);
   const list = data?.valueDrifts ?? [];

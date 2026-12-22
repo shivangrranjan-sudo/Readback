@@ -10,14 +10,10 @@ import { createConnectivityProbe } from "./monitoring/connectivity.ts";
 
 export const PROJECT_ROOT = path.resolve(import.meta.dirname, import.meta.dirname.includes(`${path.sep}dist${path.sep}`) ? "../.." : "..");
 
-/** Build the shared application context from the environment and run migrations. */
 export async function bootstrap(component: string): Promise<{ config: AppConfig; ctx: AppContext }> {
   const config = loadConfig();
   const logger = createLogger(config.logLevel, { component });
-  // Last-resort handlers. A stray rejected promise is logged and survived (one
-  // bad code path must not stop all monitoring); a truly uncaught exception
-  // leaves the process in an unknown state, so log it and let the supervisor
-  // (Docker restart policy) start a clean one.
+  // Survive stray rejections; on an uncaught exception exit and let the supervisor restart us.
   process.on("unhandledRejection", (reason) => logger.error("unhandled promise rejection", { error: reason }));
   process.on("uncaughtException", (err) => {
     logger.error("uncaught exception, exiting", { error: err });
@@ -45,7 +41,6 @@ export async function bootstrap(component: string): Promise<{ config: AppConfig;
   };
 }
 
-/** Longer than the longest possible check (60s timeout x 6 attempts is the extreme; typical is seconds). */
 const SHUTDOWN_DEADLINE_MS = 90_000;
 
 export function onShutdown(fn: () => Promise<void>): void {
@@ -54,8 +49,6 @@ export function onShutdown(fn: () => Promise<void>): void {
     if (shuttingDown) return;
     shuttingDown = true;
     console.log(`received ${signal}, shutting down`);
-    // Hard deadline: if something refuses to finish, exit anyway rather than
-    // hang until the orchestrator sends SIGKILL.
     setTimeout(() => {
       console.error(`shutdown did not finish within ${SHUTDOWN_DEADLINE_MS} ms, forcing exit`);
       process.exit(1);

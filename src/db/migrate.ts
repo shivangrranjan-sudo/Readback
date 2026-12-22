@@ -1,24 +1,10 @@
-/**
- * Forward-only SQL migrations.
- *
- * Files in /migrations named NNN_description.sql are applied in order and
- * recorded in schema_migrations. Everything runs in ONE transaction holding a
- * transaction-scoped advisory lock, so:
- *  - concurrent runners (API and worker containers starting together)
- *    serialise instead of racing, and
- *  - a failing migration leaves the schema untouched (Postgres DDL is
- *    transactional).
- * A transaction-scoped lock matters with a connection pool: a session lock
- * could be taken on one pooled connection and "released" on another.
- */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { Database } from "./database.ts";
 
-const LOCK_ID = 727_101; // arbitrary, app-specific advisory lock key
+const LOCK_ID = 727_101;
 
 function migrationsDir(): string {
-  // src/db -> ../../migrations ; dist/src/db -> ../../../migrations
   for (const rel of ["../../migrations", "../../../migrations"]) {
     const dir = path.resolve(import.meta.dirname, rel);
     if (existsSync(dir)) return dir;

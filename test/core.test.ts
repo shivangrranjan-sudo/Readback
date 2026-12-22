@@ -8,7 +8,7 @@ import { backoffDelay } from "../src/monitoring/checkRunner.ts";
 import { decryptSecret, encryptSecret, envelopeKeyId, generateKey, parseKeyRing } from "../src/security/secrets.ts";
 
 describe("latency baselines", () => {
-  const history = Array.from({ length: 40 }, (_, i) => 100 + (i % 10)); // 100..109ms
+  const history = Array.from({ length: 40 }, (_, i) => 100 + (i % 10));
 
   it("computes robust statistics", () => {
     const b = computeBaseline(history)!;

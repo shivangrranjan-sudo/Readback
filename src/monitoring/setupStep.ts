@@ -1,22 +1,9 @@
-/**
- * Setup step: a request executed before the monitored request, typically a
- * login that returns a short-lived token. Values extracted from its response
- * (JSON body paths or response headers) are injected as headers into the
- * monitored request.
- *
- * Security properties:
- *  - the setup request goes through the same SSRF-safe client and policy;
- *  - its body and credentials are encrypted at rest with the monitor's auth;
- *  - extracted values are treated as secrets: they are never stored, logged
- *    or included in error messages (errors name the path/header only).
- */
 import { parsePath, resolvePath } from "../contract/path.ts";
 import type { AuthSecret, Extraction } from "../monitors/monitorInput.ts";
 import type { SsrfPolicy } from "../security/ssrf.ts";
 import type { HttpRequestOptions, HttpResponse } from "./httpClient.ts";
 import { RequestError } from "./httpClient.ts";
 
-/** Stored in plain JSON (no secrets). */
 export interface SetupStepPublic {
   url: string;
   method: string;
@@ -24,14 +11,12 @@ export interface SetupStepPublic {
   extract: Extraction[];
 }
 
-/** Stored encrypted. */
 export interface SetupStepSecret {
   body: string | null;
   bodyIsJson: boolean;
   auth: AuthSecret | null;
 }
 
-/** Ready-to-run setup step (decrypted, in memory only). */
 export interface SetupStepRuntime extends SetupStepPublic {
   body: string | null;
   authHeaders: Record<string, string>;
@@ -45,10 +30,7 @@ function valueAsString(v: unknown): string | null {
   return null;
 }
 
-/**
- * Run the setup request and return the headers to inject. Throws
- * SetupStepError with a value-free message on any failure.
- */
+// Throws SetupStepError; messages never include extracted values.
 export async function runSetupStep(
   step: SetupStepRuntime,
   deps: { request: (o: HttpRequestOptions) => Promise<HttpResponse>; policy: SsrfPolicy; timeoutMs: number; maxResponseBytes: number },

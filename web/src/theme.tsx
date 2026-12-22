@@ -1,11 +1,3 @@
-/**
- * Colour theme: follow the system, or force light or dark. The choice is
- * stored in this browser only. public/theme-init.js applies it before first
- * paint; this module changes it at runtime.
- *
- * The palettes themselves live in styles.css: `:root` (light), the
- * prefers-color-scheme block (system dark) and `[data-theme="dark"]`.
- */
 import { useEffect, useState } from "react";
 
 export type ThemePreference = "system" | "light" | "dark";
@@ -23,8 +15,6 @@ export function getThemePreference(): ThemePreference {
 
 export function setThemePreference(pref: ThemePreference): void {
   const root = document.documentElement;
-  // Ease the switch instead of flashing (abrupt brightness jumps are uncomfortable).
-  // Skipped automatically under reduced motion: styles.css shortens all transitions.
   root.classList.add("theme-transition");
   if (pref === "system") root.removeAttribute("data-theme");
   else root.setAttribute("data-theme", pref);
@@ -35,8 +25,7 @@ export function setThemePreference(pref: ThemePreference): void {
   } catch {
     /* storage unavailable: applies to this visit only */
   }
-  // After saving, so listeners read the new value: keeps every toggle on the
-  // page in sync with a change made elsewhere (e.g. the command palette).
+  // after saving, so listeners read the new value
   window.dispatchEvent(new CustomEvent(CHANGE_EVENT, { detail: pref }));
 }
 
@@ -57,10 +46,8 @@ const ICONS: Record<ThemePreference, React.ReactNode> = {
 };
 const LABELS: Record<ThemePreference, string> = { system: "Match system", light: "Light", dark: "Dark" };
 
-/** A three-way switch: System / Light / Dark. */
 export function ThemeToggle() {
   const [pref, setPref] = useState<ThemePreference>(getThemePreference);
-  // Keep several toggles on one page (and other tabs) in agreement.
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
       if (e.key === KEY) {

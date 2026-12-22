@@ -46,7 +46,6 @@ describe("maintenance windows", () => {
     const active = await s.call("GET", "/api/maintenance-windows?state=active");
     assert.equal(active.body.windows.length, 1);
 
-    // Ending the window restores normal incident handling.
     await s.call("POST", `/api/maintenance-windows/${w.body.window.id}/end`);
     assert.equal((await s.call("GET", "/api/maintenance-windows?state=active")).body.windows.length, 0);
     const r3 = await check();

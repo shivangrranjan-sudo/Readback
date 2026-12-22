@@ -20,13 +20,11 @@ const listen = (app: { listen: (port: number, host: string, cb: () => void) => S
     });
   });
 
-/** A complete, isolated Readback stack: in-memory Postgres, API server and demo API. */
 export async function startStack() {
   const demo = createDemoApp({ slowMs: 600, timeoutMs: 5000 });
   const demoServer = await listen(demo.app);
 
-  // Default: in-process PGlite. With TEST_DATABASE_URL, run against a real
-  // PostgreSQL server, isolated in a throwaway schema per stack.
+  // TEST_DATABASE_URL runs against real Postgres in a throwaway schema
   let db: Database;
   let dropSchema: (() => Promise<void>) | null = null;
   const realUrl = process.env.TEST_DATABASE_URL;
@@ -48,8 +46,7 @@ export async function startStack() {
   const ctx: AppContext = {
     db,
     keyRing: parseKeyRing(`test:${generateKey()}`),
-    // The demo API runs on loopback, so it must be explicitly allow-listed —
-    // exactly like the Docker Compose demo setup.
+    // demo API is on loopback, so allow-list it
     policy: createSsrfPolicy([`127.0.0.1:${demoServer.port}`]),
     logger: silentLogger,
     maxResponseBytes: 1024 * 1024,

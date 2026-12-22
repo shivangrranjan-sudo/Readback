@@ -1,20 +1,3 @@
-/**
- * Monitors as code: export every monitor's configuration to a document
- * (YAML or JSON) that can be kept in git and imported into another
- * Readback — or back into this one after editing.
- *
- * Rules:
- *  - Secrets never leave: `auth` and `setupStep` are NOT exported. The
- *    document lists which monitors had them (`omittedSecrets`) so they can
- *    be re-entered. On import, a monitor that already exists keeps its
- *    stored secrets unless the document supplies new ones.
- *  - OpenAPI targets are exported by spec NAME, because numeric ids differ
- *    between installations. Import resolves the name to the newest spec.
- *  - Import validates the WHOLE document before changing anything, and
- *    `dryRun` reports what would happen without doing it.
- *  - Monitors are matched by name: an existing name is updated, a new name
- *    is created. Nothing is ever deleted by an import.
- */
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { z } from "zod";
 import type { AppContext } from "../context.ts";
@@ -81,7 +64,6 @@ export async function exportMonitors(ctx: AppContext) {
     version: EXPORT_VERSION,
     exportedAt: new Date().toISOString(),
     monitors: monitors.map((m) => portable(m, specNames)),
-    // Informational: what must be re-entered by hand after importing elsewhere.
     omittedSecrets: monitors
       .filter((m) => m.auth || m.setupStep)
       .map((m) => ({ monitor: m.name, ...(m.auth ? { auth: m.auth.type } : {}), ...(m.setupStep ? { setupStep: true } : {}) })),
@@ -95,7 +77,6 @@ export interface ImportResult {
   dryRun: boolean;
   created: string[];
   updated: string[];
-  /** Per-monitor problems. When non-empty, nothing was changed. */
   errors: { monitor: string; problems: string[] }[];
 }
 
@@ -155,9 +136,7 @@ export async function importMonitors(
 
   if (result.errors.length > 0) return result;
 
-  // Deeper checks that need the network or database (destination policy,
-  // operation exists in the spec) — done for every monitor BEFORE any write,
-  // and in dry runs too, so a dry run predicts the real outcome.
+  // validate everything before any write, dry runs included
   await Promise.all(
     plan.map(async (item) => {
       try {
@@ -178,7 +157,6 @@ export async function importMonitors(
         if (item.targetId !== null) await updateMonitor(ctx, item.targetId, item.config);
         else await createMonitor(ctx, item.config);
       } catch (err) {
-        // Deeper validation (destination policy, operation exists in spec).
         if (!(err instanceof AppError)) throw err;
         result.errors.push({ monitor: item.name, problems: [err.message] });
         continue;

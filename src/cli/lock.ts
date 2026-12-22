@@ -1,23 +1,3 @@
-/**
- * `readback lock ...` and `readback types`: the contract lockfile.
- *
- *   lock add <name> <url>   call an API a few times, record its response shape
- *   lock pull --server <url> import shapes a running Readback has already learned
- *   lock verify             call every locked API; fail on a breaking change (CI)
- *   lock update [key...]    re-observe and record the API's current shape
- *   lock remove <key...>    stop tracking an API
- *   lock scan <files...>    find the fields the code reads (usage.ts)
- *   types                   generate TypeScript types from the lockfile
- *
- * verify judges with the same engine as the monitor: diffSchemas against the
- * locked shape, consumer paths downgrading changes the project doesn't read.
- *
- * Destinations: `lock add` may call the host typed on the command line
- * (like `readback check`), but verify and update read URLs from a committed
- * file, so private and loopback addresses stay blocked unless explicitly
- * allowed with --allow-host. A pull request that edits the lockfile cannot
- * point CI's secrets at an internal address such as a cloud metadata service.
- */
 import { readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -101,8 +81,6 @@ export const TYPES_USAGE = `Types:
 const MAX_SAMPLES = 20;
 const MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
 
-// ---- files ------------------------------------------------------------------
-
 const isMissingFile = (err: unknown) => (err as { code?: string }).code === "ENOENT";
 
 function readLockfile(io: CliIo, file: string, { allowMissing = false } = {}): Lockfile {
@@ -133,7 +111,6 @@ function writeFile(io: CliIo, file: string, text: string): void {
   }
 }
 
-/** Positional keys must exist; no keys means every entry. */
 function selectKeys(lock: Lockfile, wanted: string[], file: string): string[] {
   const all = Object.keys(lock.apis).sort();
   if (wanted.length === 0) return all;
@@ -159,18 +136,15 @@ function parseSamples(raw: string | undefined): number {
   return n;
 }
 
-// ---- calling a locked API -------------------------------------------------
-
 interface CallOptions {
   timeoutMs: number;
   allowHosts: string[];
-  /** Also allow the entry's own host (only for a URL typed on the command line). */
+  // Only for a URL typed on the command line, never one from the lockfile.
   trustEntryHost?: boolean;
 }
 
 const hostPort = (u: URL) => `${u.hostname.replace(/^\[|\]$/g, "")}:${u.port || (u.protocol === "https:" ? "443" : "80")}`;
 
-/** Substitute ${ENV} references and decide which destinations may be called. */
 function prepare(entry: LockEntry, io: CliIo, opts: CallOptions) {
   const env = io.env ?? {};
   const resolveHeaders = (h: Record<string, string> | undefined) => Object.fromEntries(Object.entries(h ?? {}).map(([k, v]) => [k, resolveEnv(v, env)]));
@@ -206,7 +180,6 @@ function prepare(entry: LockEntry, io: CliIo, opts: CallOptions) {
   return { url: url.toString(), headers: withBodyContentType(headers, body), body, setup, policy: createSsrfPolicy(allowed) };
 }
 
-/** `--use "Authorization: Bearer {body:$.token}"` -> an extraction rule. */
 export function parseUse(raw: string): LockExtraction {
   const m = /^\s*([A-Za-z0-9!#$%&'*+.^_`|~-]+)\s*:\s?(.*)\{(body|header):([^{}]+)\}\s*$/.exec(raw);
   if (!m) throw new UsageError(`--use "${raw}": expected "Header: prefix{body:$.path}" or "Header: prefix{header:Name}", e.g. "Authorization: Bearer {body:$.token}"`);
@@ -243,7 +216,6 @@ async function callEntry(entry: LockEntry, io: CliIo, opts: CallOptions, baselin
   );
 }
 
-/** Learn a shape from n fresh responses; any unusable response aborts. */
 async function observe(entry: LockEntry, n: number, io: CliIo, opts: CallOptions): Promise<SchemaNode> {
   let schema: SchemaNode | null = null;
   for (let i = 0; i < n; i++) {
@@ -260,8 +232,6 @@ class SampleError extends Error {}
 const sameSchema = (a: SchemaNode, b: SchemaNode) => JSON.stringify(canonicalSchema(a)) === JSON.stringify(canonicalSchema(b));
 
 const describeChange = (c: SchemaChange) => c.message + (c.outsideConsumerContract ? " (not a field this project reads)" : "");
-
-// ---- subcommands ------------------------------------------------------------
 
 const lockfileOption = () => ({ type: "string" as const, default: DEFAULT_LOCKFILE });
 const commonOptions = () => ({
@@ -416,7 +386,6 @@ async function pullCommand(args: string[], io: CliIo): Promise<number> {
       continue;
     }
 
-    // Credentials become ${ENV} references the user fills in.
     const prefix = envPrefixOf(key);
     const headers = { ...c.headers };
     if (c.auth?.type === "bearer") headers.authorization = `Bearer \${${prefix}_TOKEN}`;
@@ -425,8 +394,6 @@ async function pullCommand(args: string[], io: CliIo): Promise<number> {
       headers[c.auth.headerName.toLowerCase()] = `\${${prefix}_${c.auth.headerName.replace(/[^A-Za-z0-9]+/g, "_").toUpperCase()}}`;
     }
     const { url } = placeholderSecretParams(c.url, prefix);
-    // The login request's secrets (its body and credentials) stay on the server;
-    // the lockfile gets references the user fills in from their own secret store.
     let setup: LockEntry["setup"];
     if (c.setupStep) {
       const s = c.setupStep;
@@ -489,7 +456,6 @@ interface VerifyResult {
   latencyMs: number | null;
   changes: SchemaChange[];
   contractIssues: CheckOutcome["contractIssues"];
-  /** Deprecation/Sunset headers on the response, if any. */
   deprecation: DeprecationNotice | null;
 }
 
@@ -509,7 +475,6 @@ async function verifyCommand(args: string[], io: CliIo): Promise<number> {
   if (keys.length === 0) throw new UsageError(`${file} has no APIs yet. Add one with "readback lock add <name> <url>".`);
   const opts = { timeoutMs: parseTimeout(values.timeout), allowHosts: values["allow-host"] as string[] };
 
-  // Fail fast on missing variables, before calling anything.
   const missing = [...new Set(keys.flatMap((k) => envVarsOf(lock.apis[k]!)))].filter((v) => !io.env?.[v]);
   if (missing.length > 0) throw new UsageError(`Set ${missing.join(", ")} before verifying (the lockfile references ${missing.length === 1 ? "it" : "them"}).`);
 
@@ -602,8 +567,7 @@ async function updateCommand(args: string[], io: CliIo): Promise<number> {
       io.out(`  failed     ${key}: ${err.message} (left unchanged)`);
       continue;
     }
-    // By default the old shape is extended, so variation seen before (a field
-    // that is sometimes null) isn't forgotten because today's samples lacked it.
+    // Extend the old shape so earlier variation isn't forgotten.
     const next = values.fresh ? observed : mergeSchemas(entry.schema, observed);
     if (sameSchema(entry.schema, next)) {
       io.out(`  unchanged  ${key}`);
@@ -636,7 +600,6 @@ function removeCommand(args: string[], io: CliIo): number {
   return EXIT_OK;
 }
 
-/** Source files under the given files/folders (TypeScript only; no node_modules, no .d.ts). */
 function sourceFiles(inputs: string[], exclude: string): string[] {
   const out: string[] = [];
   const isSource = (f: string) => /\.(ts|tsx|mts|cts)$/.test(f) && !/\.d\.(ts|mts|cts)$/.test(f);

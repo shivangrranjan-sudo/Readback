@@ -1,12 +1,3 @@
-/**
- * Small, global toast notifications: `toast("Monitor saved")` from anywhere,
- * rendered by one <Toaster /> in App. A module-level store (no React context)
- * so non-component code can call it too.
- *
- * Toasts enter from the bottom and leave the same way they came (spatial
- * consistency), are announced to screen readers (aria-live) and fall back to
- * a plain fade when the user prefers reduced motion (see styles.css).
- */
 import { useEffect, useState } from "react";
 
 export type ToastKind = "success" | "error" | "info";
@@ -40,7 +31,6 @@ export function toast(message: string, kind: ToastKind = "success"): void {
   const t: Toast = { id: nextId++, message, kind, leaving: false };
   items = [...items, t].slice(-MAX);
   emit();
-  // Errors stay a little longer: they usually need reading.
   setTimeout(() => dismiss(t.id), kind === "error" ? VISIBLE_MS * 2 : VISIBLE_MS);
 }
 

@@ -16,11 +16,6 @@ import { ReturnNotice } from "./components/ReturnNotice.tsx";
 import { Toaster } from "./toast.tsx";
 import { ContractArt } from "./ui.tsx";
 
-/**
- * The mark: an R whose top stroke is a return arrow, a message read back.
- * In the page it is drawn in ink (inverts with the theme) to match the monochrome UI;
- * the blue version is the browser-tab icon (web/public/favicon.svg) and docs/brand/readback-mark.svg.
- */
 export const Logo = ({ size = 22 }: { size?: number }) => {
   const clip = `${useId().replace(/:/g, "")}c`;
   return (
@@ -44,7 +39,6 @@ export const Logo = ({ size = 22 }: { size?: number }) => {
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 export const ModKey = () => <kbd>{isMac ? "⌘" : "Ctrl"}</kbd>;
 
-/** True when keystrokes belong to a text field, so single-key shortcuts must not fire. */
 const typingInField = (e: KeyboardEvent) => {
   const t = e.target as HTMLElement | null;
   return !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
@@ -119,8 +113,6 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const sidebarRef = useRef<HTMLElement>(null);
 
-  // One summary feeds the sidebar counts, the tab title and the palette's monitor list.
-  // (The Monitors page asks for the same data; api() shares the in-flight request.)
   const [dash] = useData(() => api<{ monitors: DashboardMonitor[] }>("GET", "/api/dashboard"), [], 15000);
   const monitors = dash?.monitors ?? [];
   const openIncidents = monitors.filter((m) => m.openIncident).length;
@@ -128,7 +120,6 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
 
   const closePalette = useCallback(() => setPaletteOpen(false), []);
 
-  // Global shortcuts: Ctrl/⌘K anywhere; single keys only outside text fields.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
@@ -146,7 +137,6 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [paletteOpen]);
 
-  // Close the mobile drawer on navigation and on Escape; move focus into it when it opens.
   useEffect(() => setDrawerOpen(false), [route.join("/")]);
   useEffect(() => {
     if (!drawerOpen) return;
@@ -156,7 +146,6 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [drawerOpen]);
 
-  // Tab title: where you are, plus the open-incident count so a background tab still tells you.
   useEffect(() => {
     const page = TITLES[section] ?? "Readback";
     document.title = `${openIncidents ? `(${openIncidents}) ` : ""}${page} – Readback`;
@@ -184,7 +173,7 @@ function Shell({ onSignOut }: { onSignOut: () => void }) {
 
   return (
     <div className="app">
-      {/* A button, not href="#main": the hash is the router, a fragment link would navigate away. */}
+      {/* not href="#main": the hash is the router */}
       <button className="skip-link" onClick={() => document.getElementById("main")?.focus()}>Skip to content</button>
 
       <div className="mobile-bar">
@@ -245,7 +234,6 @@ export function App() {
     setAuthed(false);
   }, []);
 
-  // The status page is public: it must render without a token.
   if (route[0] === "status") return <StatusPage />;
   if (!authed) return <Login onLogin={() => setAuthed(true)} />;
   return <Shell onSignOut={signOut} />;

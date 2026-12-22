@@ -1,26 +1,8 @@
-/**
- * TypeScript types generated from the contract lockfile.
- *
- * Hand-written API types describe what the documentation promised, and
- * nothing tells you when they stop being true. These are derived from the
- * locked shapes, which CI re-checks against the live API (`readback lock
- * verify`), and CI also fails when this file is stale (`readback types
- * --check`). So code is typed against shapes that are continuously verified.
- *
- * Mapping from the inferred schema:
- *  - a key present in every observed response is required, otherwise `key?:`
- *  - "null" among the observed types becomes `| null`; a field only ever seen
- *    as null is `unknown` (its real type hasn't been observed yet)
- *  - an array whose elements were never seen is `unknown[]`
- *  - an object observed with no keys is `Record<string, unknown>`
- * Numbers stay `number` (JSON does not distinguish integers).
- */
 import type { Lockfile } from "./lockfile.ts";
 import type { SchemaNode } from "./schemaInference.ts";
 
 export const DEFAULT_TYPES_FILE = "readback-types.ts";
 
-/** "github-rest-api" -> "GithubRestApi"; a leading digit gets an "Api" prefix. */
 export function typeNameOf(key: string): string {
   const name = key
     .split("-")
@@ -33,10 +15,8 @@ export function typeNameOf(key: string): string {
 const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 const propName = (k: string) => (IDENTIFIER.test(k) ? k : JSON.stringify(k));
 
-/** Readable union order: the main type first, null last. */
 const TYPE_ORDER = ["object", "array", "string", "number", "boolean", "null"];
 
-/** Only ever observed as null: the real type is unknown, not `null`. */
 const onlyNull = (node: SchemaNode) => node.types.length === 1 && node.types[0] === "null";
 
 function renderNode(node: SchemaNode, indent: string): string {
@@ -72,7 +52,6 @@ function renderObject(node: SchemaNode, indent: string): string {
   return `{\n${lines.join("\n")}\n${indent}}`;
 }
 
-/** Strip anything that could end a block comment from text placed inside one. */
 const commentSafe = (s: string) => s.replace(/\*\//g, "*\\/");
 
 export function generateTypes(lock: Lockfile, lockfileName: string): string {

@@ -1,8 +1,3 @@
--- Readback initial schema.
--- Conventions: bigint identity PKs, timestamptz everywhere, CHECK constraints
--- for enumerations (simpler to evolve than Postgres ENUM types), jsonb for
--- structured evidence that we read back whole but rarely query into.
-
 CREATE TABLE openapi_specs (
   id               bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   name             text NOT NULL CHECK (length(name) BETWEEN 1 AND 200),
@@ -22,8 +17,7 @@ CREATE TABLE monitors (
                         CHECK (method IN ('GET','HEAD','POST','PUT','PATCH','DELETE','OPTIONS')),
   headers               jsonb NOT NULL DEFAULT '{}'::jsonb,
   request_body          text,
-  -- Auth: non-secret description (type, header name) in auth_meta, the secret
-  -- itself only as an AES-GCM envelope. Both null when no auth is configured.
+  -- secret is an AES-GCM envelope; both null when no auth
   auth_meta             jsonb,
   auth_encrypted        text,
   assertions            jsonb NOT NULL DEFAULT '[]'::jsonb,
@@ -41,11 +35,8 @@ CREATE TABLE monitors (
   failure_threshold     integer NOT NULL DEFAULT 1 CHECK (failure_threshold BETWEEN 1 AND 20),
   recovery_threshold    integer NOT NULL DEFAULT 1 CHECK (recovery_threshold BETWEEN 1 AND 20),
   enabled               boolean NOT NULL DEFAULT true,
-  -- Incident streak counters, updated in the same transaction as each check.
   consecutive_failures  integer NOT NULL DEFAULT 0,
   consecutive_successes integer NOT NULL DEFAULT 0,
-  -- Scheduling: next_run_at is when the monitor is due; lease_expires_at is
-  -- set while a worker is executing it (prevents overlapping runs).
   next_run_at           timestamptz NOT NULL DEFAULT now(),
   lease_expires_at      timestamptz,
   last_checked_at       timestamptz,
@@ -60,10 +51,8 @@ CREATE TABLE monitors (
   CONSTRAINT auth_complete CHECK ((auth_meta IS NULL) = (auth_encrypted IS NULL))
 );
 
--- The scheduler's hot query: enabled monitors that are due.
 CREATE INDEX monitors_due_idx ON monitors (next_run_at) WHERE enabled;
 
--- Inferred schema baselines are versioned and never mutated after activation.
 CREATE TABLE schema_baselines (
   id             bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   monitor_id     bigint NOT NULL REFERENCES monitors(id) ON DELETE CASCADE,
@@ -78,7 +67,6 @@ CREATE TABLE schema_baselines (
   superseded_at  timestamptz,
   UNIQUE (monitor_id, version)
 );
--- At most one learning/active baseline per monitor.
 CREATE UNIQUE INDEX schema_baselines_current_idx ON schema_baselines (monitor_id)
   WHERE status IN ('learning','active');
 
@@ -107,8 +95,6 @@ CREATE TABLE checks (
 );
 CREATE INDEX checks_monitor_time_idx ON checks (monitor_id, started_at DESC);
 
--- A distinct schema change observed against a specific baseline. Repeated
--- observations of the same change bump `occurrences` instead of creating rows.
 CREATE TABLE schema_drifts (
   id              bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   monitor_id      bigint NOT NULL REFERENCES monitors(id) ON DELETE CASCADE,
@@ -146,8 +132,7 @@ CREATE TABLE incidents (
   resolved_at            timestamptz,
   CONSTRAINT resolved_has_time CHECK ((status = 'resolved') = (resolved_at IS NOT NULL))
 );
--- The deduplication guarantee: one open incident per monitor, enforced by the
--- database even under concurrent writers.
+-- one open incident per monitor, even with concurrent writers
 CREATE UNIQUE INDEX incidents_one_open_per_monitor ON incidents (monitor_id) WHERE status = 'open';
 CREATE INDEX incidents_opened_idx ON incidents (opened_at DESC);
 
@@ -166,16 +151,11 @@ CREATE TABLE notification_channels (
   name              text NOT NULL CHECK (length(name) BETWEEN 1 AND 200),
   kind              text NOT NULL DEFAULT 'webhook' CHECK (kind IN ('webhook')),
   url               text NOT NULL,
-  -- HMAC signing secret for webhook payloads (encrypted at rest).
   secret_encrypted  text NOT NULL,
   enabled           boolean NOT NULL DEFAULT true,
   created_at        timestamptz NOT NULL DEFAULT now()
 );
 
--- Transactional outbox: a row is inserted in the same transaction that opens
--- or resolves an incident, then delivered asynchronously with retries. The
--- unique key makes "notify once per incident transition per channel" a
--- database guarantee.
 CREATE TABLE notifications (
   id               bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   channel_id       bigint NOT NULL REFERENCES notification_channels(id) ON DELETE CASCADE,

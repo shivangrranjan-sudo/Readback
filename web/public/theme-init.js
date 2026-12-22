@@ -1,10 +1,8 @@
-// Runs before the page first paints. Loaded as a separate file (not inline)
-// because the Content-Security-Policy forbids inline scripts.
+// separate file, not inline: the CSP forbids inline scripts
 (function () {
   try {
-    // One-time carry-over of settings saved under the project's former name
-    // (sign-in token, theme, view choices), so renaming signs nobody out.
-    // Snapshot the names first: adding and removing keys reorders localStorage.
+    // migrate keys saved under the old project name
+    // snapshot keys first, removing them reorders localStorage
     var names = [];
     for (var i = 0; i < localStorage.length; i++) names.push(localStorage.key(i));
     for (var j = 0; j < names.length; j++) {
@@ -15,8 +13,7 @@
         localStorage.removeItem(old);
       }
     }
-    // Apply the saved colour theme, so a dark-mode user never sees a white flash.
-    // Kept in sync with src/theme.tsx.
+    // apply theme before first paint, keep in sync with src/theme.tsx
     var t = localStorage.getItem("readback.theme");
     if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
   } catch (e) {

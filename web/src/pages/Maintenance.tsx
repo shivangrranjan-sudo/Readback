@@ -6,7 +6,6 @@ import { PageHeader } from "../ui.tsx";
 
 type State = "active" | "upcoming" | "past";
 
-/** datetime-local value for "now + minutes" in the browser's timezone. */
 const localInput = (minutesFromNow: number) => {
   const d = new Date(Date.now() + minutesFromNow * 60_000 - new Date().getTimezoneOffset() * 60_000);
   return d.toISOString().slice(0, 16);

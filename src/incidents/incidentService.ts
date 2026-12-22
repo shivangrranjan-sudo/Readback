@@ -54,7 +54,6 @@ export interface CheckSummary {
   errorMessage: string | null;
   httpStatus: number | null;
   latencyMs: number | null;
-  /** Short "is it me or them?" verdict, carried into alerts. */
   diagnosis?: { verdict: string; summary: string } | null;
 }
 
@@ -73,15 +72,7 @@ export interface TransitionResult {
   incident: Incident | null;
 }
 
-/**
- * Apply one check result to the monitor's incident state.
- *
- * MUST be called inside a transaction in which the caller already holds
- * `SELECT ... FOR UPDATE` on the monitor row; that lock serialises concurrent
- * checks of the same monitor so streak counters and incident state can't
- * interleave. The partial unique index on incidents is a second line of
- * defence: even a buggy caller can't create two open incidents.
- */
+// Caller must hold SELECT ... FOR UPDATE on the monitor row.
 export async function applyCheckToIncidents(
   tx: Queryable,
   monitor: MonitorSummary,
@@ -125,7 +116,7 @@ export async function applyCheckToIncidents(
         [monitor.id, action.category, incidentTitle(action.category), decision.consecutiveFailures, check.id],
       );
       if (!inserted.rows[0]) {
-        // Lost a race with another writer: an incident is already open. Treat as continuation.
+        // lost a race, an incident is already open
         return { action: { type: "continue", categoryChangedTo: null }, incident: open };
       }
       const incident = mapIncident(inserted.rows[0]);
@@ -207,9 +198,7 @@ export async function getIncidentDetail(db: Queryable, id: number) {
     "SELECT id, kind, check_id AS \"checkId\", details, created_at AS \"createdAt\" FROM incident_events WHERE incident_id = $1 ORDER BY id",
     [id],
   );
-  // Evidence: checks from the one that opened the incident up to the one that
-  // resolved it. Selected by id rather than time: the opening check *started*
-  // before the incident row was created.
+  // by id, not time: the opening check started before the incident row existed
   const evidence = await db.query(
     `SELECT id, status, failure_kind AS "failureKind", error_message AS "errorMessage", http_status AS "httpStatus",
             latency_ms AS "latencyMs", started_at AS "startedAt", diagnosis->>'verdict' AS "verdict", diagnosis->>'evidence' AS "evidence"
@@ -228,8 +217,6 @@ export async function getIncidentDetail(db: Queryable, id: number) {
       WHERE n.incident_id = $1 ORDER BY n.id`,
     [id],
   );
-  // Periods Readback wasn't running, during the incident or just before it
-  // opened: the problem may have started (or ended) earlier than recorded.
   const blindSpots = await gapsBetween(
     db,
     new Date(incident.openedAt.getTime() - 10 * 60_000),

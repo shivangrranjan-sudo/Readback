@@ -22,7 +22,6 @@ import { toast } from "../toast.tsx";
 
 const every = (sec: number) => (sec >= 3600 ? `${Math.round(sec / 3600)} h` : sec >= 60 ? `${Math.round(sec / 60)} min` : `${sec} s`);
 
-/** Summary figures for the header, from the checks already loaded for the table. */
 function checkStats(checks: CheckSummary[]) {
   if (checks.length === 0) return null;
   const lat = checks.map((c) => c.latencyMs).filter((v): v is number => v !== null).toSorted((a, b) => a - b);
